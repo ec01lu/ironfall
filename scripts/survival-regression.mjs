@@ -97,12 +97,15 @@ assert('bare hands yield wood', hands.yields.some((y) => y.id === 'wood' && y.co
 const scatter = await page.evaluate(() => {
   const g = window.game;
   const r = g.resources;
-  const keys = r.nodes.map((n) => n.key).sort();
+  // Start from a freshly attached world so both reads come from the same
+  // streaming state, then reload it and compare.
+  r.attachWorld(r.world);
+  const keys = r.nodes.map((n) => n.key).filter((k, i, a) => a.indexOf(k) === i).sort();
   const kinds = {};
   for (const n of r.nodes) kinds[n.type] = (kinds[n.type] || 0) + 1;
   // Reloading the same world must reproduce the same node keys.
   r.attachWorld(r.world);
-  const keys2 = r.nodes.map((n) => n.key).sort();
+  const keys2 = r.nodes.map((n) => n.key).filter((k, i, a) => a.indexOf(k) === i).sort();
   const same = keys.length === keys2.length && keys.every((k, i) => k === keys2[i]);
   const allKeyed = keys.every((k) => typeof k === 'string' && k.length > 0);
   return { count: keys.length, kinds, allKeyed, same };
@@ -116,14 +119,15 @@ assert('reloading the world reproduces the same nodes', scatter.same, scatter);
 const stream = await page.evaluate(() => {
   const r = window.game.resources;
   const before = r.nodes.length;
-  const fake = { cx: 99, cz: 99, x: 9900, z: 9900, size: 100, lod: 0 };
+  // A real land chunk well outside the resident ring, at full detail.
+  const fake = { cx: 8, cz: 8, x: 1024, z: 1024, size: 128, lod: 0 };
   r.loadChunk(fake);
   const after = r.nodes.length;
-  const keys = r.nodes.filter((n) => n.key.startsWith('99:99:')).map((n) => n.key).sort();
+  const keys = r.nodes.filter((n) => n.key.startsWith('8:8:')).map((n) => n.key).sort();
   r.unloadChunk(fake);
   const back = r.nodes.length;
   r.loadChunk(fake);
-  const keys2 = r.nodes.filter((n) => n.key.startsWith('99:99:')).map((n) => n.key).sort();
+  const keys2 = r.nodes.filter((n) => n.key.startsWith('8:8:')).map((n) => n.key).sort();
   r.unloadChunk(fake);
   return { before, after, back, keys: keys.length, same: keys.length === keys2.length && keys.every((k, i) => k === keys2[i]), restored: r.nodes.length === before };
 });

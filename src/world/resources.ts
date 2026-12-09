@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CollisionWorld } from '../core/collision';
 import { ItemId } from '../items/items';
 import { clamp01 } from '../core/utils';
-import { Heightfield } from '../world/heightfield';
+import { Heightfield, LOCATIONS } from '../world/heightfield';
 import { ChunkInfo, createWorldApi, ResourceKind, WorldApi } from './api';
 import { ScatterPlanner, ScatterSeed } from '../survival/scatter';
 
@@ -326,9 +326,10 @@ export class ResourceField {
 
   /** A permanent starter cluster around the spawn site so the first minute has resources. */
   private spawnKit() {
-    const site = this.world.siteFor('spawn') ?? this.world.sites()[0];
-    const cx = site?.x ?? 0;
-    const cz = site?.z ?? 0;
+    // The starter cluster belongs at the insertion point, not at whichever
+    // monument happened to claim the first free site.
+    const cx = LOCATIONS.spawn.x;
+    const cz = LOCATIONS.spawn.z;
     const kit: { kind: ResourceKind; dx: number; dz: number; s: number }[] = [
       { kind: 'tree', dx: -16, dz: -14, s: 1.1 },
       { kind: 'tree', dx: -22, dz: -6, s: 0.95 },

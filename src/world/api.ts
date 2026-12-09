@@ -149,6 +149,12 @@ export interface WorldApi {
   /** Dirt tracks and roads, as polylines, for the map and for props. */
   roads(): [number, number][][];
 
+  /**
+   * Move the streaming centre. The game calls this with the player position
+   * every frame; a world may also track the camera itself and leave it out.
+   */
+  update?(x: number, z: number): void;
+
   /** Subscribe a chunk consumer; returns an unsubscribe function. */
   registerChunkConsumer(consumer: ChunkConsumer): () => void;
   /** Chunks currently resident, nearest first. */

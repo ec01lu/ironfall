@@ -112,8 +112,7 @@ const relay = await page.evaluate(() => {
   g.raidActive = true;
   g.hasFuelCell = true;
   g.cellInstalled = false;
-  const relaySite = g.world.siteFor('ridge') ?? g.world.sites().find((s) => s.id === 'ridge');
-  g.debug.teleport(relaySite.x, relaySite.z, 0);
+  g.debug.teleport(g.locations.relay.x, g.locations.relay.z, 0);
   g.findInteraction();
   const hint = document.getElementById('interaction')?.textContent;
   g.interact();

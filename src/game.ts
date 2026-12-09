@@ -136,6 +136,8 @@ export class Game {
   terrain!: TerrainStreamer;
   /** Shared open-world contract; the world lane grows the real implementation. */
   world: WorldApi = createWorldApi(this.hf);
+  /** Named places in the world, for the map, saves and debug tooling. */
+  readonly locations = LOCATIONS;
   collision = new CollisionWorld();
   sky!: Sky;
   level!: Level;
@@ -367,11 +369,11 @@ export class Game {
 
     this.hud.setLoading(0.66, 'SCATTERING HARVESTABLES');
     await frameWait();
-    this.resources = new ResourceField(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty());
+    this.resources = new ResourceField(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world);
 
     this.hud.setLoading(0.78, 'PREPARING FIELD KIT');
     await frameWait();
-    this.building = new BuildingSystem(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty());
+    this.building = new BuildingSystem(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world);
     this.player = new Player(this.hf, this.collision, this.camera);
     this.player.spawn(LOCATIONS.spawn.x + 2, LOCATIONS.spawn.z + 10, 0.09);
     this.effects = new Effects(this.scene, () => this.player.camera.position);
@@ -3006,7 +3008,10 @@ export class Game {
     if (this.state === 'menu' || this.state === 'loading') {
       this.menuTime += dt;
       this.updateMenuCamera(dt);
-      if (this.player) this.terrain?.update(this.player.pos);
+      if (this.player) {
+        this.terrain?.update(this.player.pos);
+        this.world.update?.(this.player.pos.x, this.player.pos.z);
+      }
       this.level?.update(dt);
       this.building?.updateAnim(dt);
       this.sky?.update(dt, this.camera.position);
@@ -3170,6 +3175,7 @@ export class Game {
 
     // World sim.
     this.terrain.update(this.player.pos);
+    this.world.update?.(this.player.pos.x, this.player.pos.z);
     this.monuments.update(dt, this.player.pos);
     this.updateEnemies(dt);
     this.updateSquad(dt);
