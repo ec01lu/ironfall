@@ -57,6 +57,7 @@ const layout = await page.evaluate(() => {
     total: ms.length,
     kinds: ms.map((m) => m.def.kind),
     missionPlaces: ['fob', 'checkpoint', 'outpost-kilo', 'ridge-relay', 'village-depot'].filter((k) => ms.some((m) => m.def.kind === k)),
+    homeDistance: +Math.hypot(ms.find((m) => m.def.kind === 'fob').x - g.world.spawn().x, ms.find((m) => m.def.kind === 'fob').z - g.world.spawn().z).toFixed(2),
     activities: Object.fromEntries(ms.filter((m) => m.def.activity).map((m) => [m.def.activity, m.def.kind])),
     inside: ms.every((m) => Math.abs(m.x) <= extent + 250 && Math.abs(m.z) <= extent + 250),
     dry: ms.every((m) => !g.world.isWater(m.x, m.z)),
@@ -68,6 +69,7 @@ assert('the world has more monuments than the old missions', layout.total > 5, l
 assert('the extra monuments are all different kinds', new Set(layout.kinds).size === layout.kinds.length, layout.kinds);
 assert('all monuments stand on dry world ground', layout.inside && layout.dry, { inside: layout.inside, dry: layout.dry });
 assert('the five mission places are still on the board', layout.missionPlaces.length === 5, layout.missionPlaces);
+assert('the FOB stands at the player spawn', layout.homeDistance < 1, layout.homeDistance);
 
 // ---- 3. distance streaming ----------------------------------------------
 const streaming = await page.evaluate(async () => {

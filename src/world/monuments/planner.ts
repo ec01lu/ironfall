@@ -94,8 +94,25 @@ export function planMonuments(world: WorldApi, opts: PlanOptions = {}): PlannedM
     return site;
   };
 
-  // The five mission monuments claim first: they are the old missions.
+  // Home comes first and is pinned to the player's spawn: the FOB is where a
+  // fresh run starts, whatever site the world would have handed out.
+  const fob = monumentDef('fob');
+  planned.push({
+    def: fob,
+    site: {
+      id: 'home',
+      x: spawn.x,
+      z: spawn.z,
+      h: world.heightAt(spawn.x, spawn.z),
+      radius: fob.radius,
+      flatness: Math.max(0, 1 - world.slopeAt(spawn.x, spawn.z)),
+      biome: world.biomeAt(spawn.x, spawn.z).id,
+    },
+  });
+
+  // The other four mission monuments claim next: they are the old missions.
   for (const kind of MISSION_MONUMENTS) {
+    if (kind === 'fob') continue;
     const def = monumentDef(kind);
     const site = claim(def);
     if (site) planned.push({ def, site });
