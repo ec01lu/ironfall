@@ -249,16 +249,16 @@ export class ResourceField {
   private buildInstances() {
     // Capacities are headroom, not cost: count is set to the live node count
     // on every rebuild, so empty slots are never drawn.
-    this.makeInst('tree', makeTree(), 400);
-    this.makeInst('boulder', makeBoulder(), 320);
-    this.makeInst('metal', makeBoulder('metal'), 160);
-    this.makeInst('sulfur', makeBoulder('sulfur'), 150);
-    this.makeInst('hemp', makeHemp(), 220, false);
-    this.makeInst('berry', makeBerry(), 200, false);
+    this.makeInst('tree', makeTree(), 500);
+    this.makeInst('boulder', makeBoulder(), 420);
+    this.makeInst('metal', makeBoulder('metal'), 220);
+    this.makeInst('sulfur', makeBoulder('sulfur'), 220);
+    this.makeInst('hemp', makeHemp(), 300, false);
+    this.makeInst('berry', makeBerry(), 260, false);
     const stump = new THREE.InstancedMesh(
       makeStump(),
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
-      400
+      500
     );
     stump.castShadow = true;
     stump.frustumCulled = false;
@@ -326,9 +326,10 @@ export class ResourceField {
 
   /** A permanent starter cluster around the spawn site so the first minute has resources. */
   private spawnKit() {
+    const spawn = (this.world as WorldApi & { spawn?: () => { x: number; z: number } }).spawn?.();
     const site = this.world.siteFor('spawn') ?? this.world.sites()[0];
-    const cx = site?.x ?? 0;
-    const cz = site?.z ?? 0;
+    const cx = spawn?.x ?? site?.x ?? 0;
+    const cz = spawn?.z ?? site?.z ?? 0;
     const kit: { kind: ResourceKind; dx: number; dz: number; s: number }[] = [
       { kind: 'tree', dx: -16, dz: -14, s: 1.1 },
       { kind: 'tree', dx: -22, dz: -6, s: 0.95 },
@@ -552,6 +553,8 @@ export class ResourceField {
 
   harvest(node: NodeBase, tool: 'hatchet' | 'pickaxe' | 'rock' | 'hands' | 'none', _hitDir: THREE.Vector3): NodeYield[] {
     if (node.dead || !node.active) return [];
+    // The game calls bare hands 'none' (no tool in hand); same fist.
+    if (tool === 'none') tool = 'hands';
     let damage = 7;
     let yields: { id: ItemId; count: number }[] = [];
     const scale = node.scale;
@@ -605,8 +608,11 @@ export class ResourceField {
     return yields;
   }
 
-  update(dt: number) {
+  update(dt: number, center?: { x: number; z: number }) {
     this.time += dt;
+    // Drive the shared world's streaming centre when the game hands us the
+    // player position; the WorldApi contract does not expose update().
+    if (center) (this.world as WorldApi & { update?: (x: number, z: number) => void }).update?.(center.x, center.z);
     for (const n of this.nodes) {
       if (n.dead) {
         n.respawn -= dt;

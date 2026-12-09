@@ -75,21 +75,27 @@ const hands = await page.evaluate(() => {
   const g = window.game;
   const vm = g.viewmodel;
   const groups = vm.meleeGroups;
-  const hasHands = !!groups.hands;
+  const hasHands = !!groups.bare;
   vm.setVisible(true);
-  vm.setMelee('hands', true);
+  vm.setMelee('hands', true); // alias for the game's 'bare'
   const visible = Object.entries(groups).filter(([, gr]) => gr.visible).map(([k]) => k);
   vm.setMeleeSwing(0.4);
   vm.updateMelee(0.016, g.player, g.camera);
+  // The real game path: selecting melee with bare hands shows the fist rig.
+  g.mode = 'melee';
+  g.meleeTool = 'bare';
+  g.selectMelee();
+  const gamePathVisible = groups.bare.visible;
   // Punch a tree with bare hands.
   const tree = g.resources.nodes.find((n) => n.type === 'tree' && !n.dead);
   const hp0 = tree ? tree.hp : -1;
   const yields = tree ? g.resources.harvest(tree, 'hands', g.player.pos.clone()) : [];
   const hp1 = tree ? tree.hp : -1;
-  return { hasHands, visible, tree: !!tree, hp0, hp1, yields };
+  return { hasHands, visible, gamePathVisible, tree: !!tree, hp0, hp1, yields };
 });
 assert('viewmodel has a hands state', hands.hasHands, hands);
-assert('hands are the only melee group shown', hands.visible.length === 1 && hands.visible[0] === 'hands', hands.visible);
+assert('hands are the only melee group shown', hands.visible.length === 1 && hands.visible[0] === 'bare', hands.visible);
+assert('selecting melee with bare hands shows the fists', hands.gamePathVisible, hands);
 assert('bare hands damage a tree', hands.tree && hands.hp1 < hands.hp0, { hp0: hands.hp0, hp1: hands.hp1 });
 assert('bare hands yield wood', hands.yields.some((y) => y.id === 'wood' && y.count > 0), hands.yields);
 
@@ -116,20 +122,23 @@ assert('reloading the world reproduces the same nodes', scatter.same, scatter);
 const stream = await page.evaluate(() => {
   const r = window.game.resources;
   const before = r.nodes.length;
-  const fake = { cx: 99, cz: 99, x: 9900, z: 9900, size: 100, lod: 0 };
-  r.loadChunk(fake);
-  const after = r.nodes.length;
-  const keys = r.nodes.filter((n) => n.key.startsWith('99:99:')).map((n) => n.key).sort();
-  r.unloadChunk(fake);
+  // Pick a real resident chunk with nodes, drop it, then stream it back.
+  const key = [...r.chunks.keys()].filter((k) => k !== 'spawn' && r.chunks.get(k).length > 0).pop();
+  const [cx, cz] = key.split(':').map(Number);
+  const chunk = r.world.residentChunks().find((c) => c.cx === cx && c.cz === cz);
+  const inChunk = r.chunks.get(key).length;
+  const prefix = `${cx}:${cz}:`;
+  const keys = r.nodes.filter((n) => n.key.startsWith(prefix)).map((n) => n.key).sort();
+  r.unloadChunk(chunk);
   const back = r.nodes.length;
-  r.loadChunk(fake);
-  const keys2 = r.nodes.filter((n) => n.key.startsWith('99:99:')).map((n) => n.key).sort();
-  r.unloadChunk(fake);
-  return { before, after, back, keys: keys.length, same: keys.length === keys2.length && keys.every((k, i) => k === keys2[i]), restored: r.nodes.length === before };
+  r.loadChunk(chunk);
+  const keys2 = r.nodes.filter((n) => n.key.startsWith(prefix)).map((n) => n.key).sort();
+  const reloaded = r.chunks.has(key);
+  return { key, inChunk, before, back, afterReload: r.nodes.length, reloaded, keys: keys.length, same: keys.length === keys2.length && keys.every((k, i) => k === keys2[i]), restored: r.nodes.length === before };
 });
-assert('a chunk streams its resources in', stream.after > stream.before, stream);
-assert('unloading a chunk removes them again', stream.back === stream.before && stream.restored, stream);
-assert('a chunk reload is deterministic', stream.keys > 0 && stream.same, stream);
+assert('a chunk has streamed resources', stream.inChunk > 0 && stream.keys > 0, stream);
+assert('unloading a chunk removes them again', stream.back < stream.before, stream);
+assert('a chunk reload is deterministic', stream.reloaded && stream.restored && stream.same, stream);
 
 const build = await page.evaluate(() => {
   const g = window.game;
