@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clamp01 } from '../core/utils';
 
 export const SUN_DIR = new THREE.Vector3(0.58, 0.42, 0.52).normalize();
 
@@ -18,6 +19,7 @@ uniform float uTime;
 uniform vec3 uZenith;
 uniform vec3 uHorizon;
 uniform vec3 uSunColor;
+uniform float uDay;
 varying vec3 vDir;
 
 float hash(vec2 p) {
@@ -53,7 +55,17 @@ void main() {
 
   // Sun disc with a soft limb.
   float disc = smoothstep(0.99972, 0.99990, sd);
-  col += uSunColor * disc * 4.0;
+  col += uSunColor * disc * 4.0 * smoothstep(-0.12, 0.02, d.y);
+
+  // Moon and stars come out as the sun sets. Both are a few cheap steps.
+  float night = 1.0 - uDay;
+  if (night > 0.01) {
+    float md = max(dot(d, -uSun), 0.0);
+    col += vec3(0.76, 0.8, 0.9) * smoothstep(0.99955, 0.99985, md) * 1.6 * night;
+    vec2 sp = d.xz / (d.y + 0.35) * 220.0;
+    float star = step(0.9965, hash(floor(sp)));
+    col += vec3(0.85, 0.9, 1.0) * star * smoothstep(0.02, 0.3, d.y) * night * 0.8;
+  }
 
   // Thin cirrus clouds projected onto a virtual plane.
   if (d.y > 0.01) {
@@ -84,6 +96,12 @@ export class Sky {
   env: THREE.Texture | null = null;
   sunDir = SUN_DIR.clone();
   mood: 'day' | 'dusk' | 'night' = 'day';
+  /** 0..1 through the day: 0.25 sunrise, 0.5 noon, 0.75 sunset, 0 midnight. */
+  timeOfDay = 0.36;
+  /** Seconds for a full day/night cycle. */
+  dayLength = 900;
+  autoCycle = true;
+  private timeBucket = -1;
   /** True when the shadow frustum moved since the last shadow render. */
   shadowMoved = true;
   /** True when a shadow caster was added, removed or moved since the last render. */
@@ -102,6 +120,7 @@ export class Sky {
       uZenith: { value: new THREE.Color(0x1a5c9c) },
       uHorizon: { value: new THREE.Color(0xd98a52) },
       uSunColor: { value: new THREE.Color(0xffd7a1) },
+      uDay: { value: 1 },
     };
     const mat = new THREE.ShaderMaterial({
       vertexShader: vert,
@@ -172,6 +191,10 @@ export class Sky {
 
   update(dt: number, player: THREE.Vector3) {
     this.uniforms.uTime.value += dt;
+    if (this.autoCycle) {
+      this.timeOfDay = (this.timeOfDay + dt / this.dayLength) % 1;
+      this.applyTime();
+    }
     this.mesh.position.copy(player);
     // Keep the shadow frustum centred on the player with a stable texel grid.
     const step = 2;
@@ -187,9 +210,57 @@ export class Sky {
     this.sun.target.updateMatrixWorld();
   }
 
+  /**
+   * Continuous day/night palette. Cheap by design: it only re-colours the
+   * lights and sky when the clock has moved half a percent of a day, and it
+   * never rebuilds the environment map or the shadow map.
+   */
+  private applyTime() {
+    const bucket = Math.round(this.timeOfDay * 200);
+    if (bucket === this.timeBucket) return;
+    this.timeBucket = bucket;
+
+    const t = this.timeOfDay;
+    const elev = Math.sin((t - 0.25) * Math.PI * 2);
+    const day = clamp01((elev - 0.02) / 0.43);
+    const dusk = Math.max(0, 1 - Math.abs(elev) / 0.3) * (1 - day * 0.4);
+    const az = (t - 0.25) * Math.PI * 2;
+    this.sunDir.set(Math.cos(az) * 0.85, Math.max(-0.6, elev), Math.sin(az) * 0.55).normalize();
+    this.uniforms.uSun.value.copy(this.sunDir);
+    this.uniforms.uDay.value = day;
+
+    const mix = (night: number, dayC: number, duskC: number) => {
+      const c = new THREE.Color(night).lerp(new THREE.Color(dayC), day);
+      return c.lerp(new THREE.Color(duskC), dusk * 0.7);
+    };
+    (this.uniforms.uZenith.value as THREE.Color).copy(mix(0x040a1a, 0x1a5c9c, 0x2a3560));
+    (this.uniforms.uHorizon.value as THREE.Color).copy(mix(0x1c2a3d, 0xd98a52, 0xe07a3e));
+    (this.uniforms.uSunColor.value as THREE.Color).copy(mix(0x8ea6d8, 0xffd7a1, 0xff9b5c));
+
+    this.sun.color.copy(mix(0x9db4e0, 0xffd2a0, 0xffa468));
+    this.sun.intensity = 0.22 + day * 3.0;
+    this.hemi.color.copy(mix(0x5f7ea8, 0xa8c2dc, 0x9f8fae));
+    this.hemi.groundColor.copy(mix(0x3a3226, 0x9d7a52, 0x7c5a3e));
+    this.hemi.intensity = 0.34 + day * 0.56;
+    this.fill.color.copy(mix(0x6d88b8, 0x9dbcda, 0x7b6fa8));
+    this.fill.intensity = 0.5 + day * -0.08;
+    this.scene.environmentIntensity = 0.24 + day * 0.18;
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    if (fog) {
+      fog.color.copy(mix(0x18222e, 0xbfa184, 0xa7785c));
+      fog.density = 0.00095 - day * 0.00037;
+    }
+    this.renderer.toneMappingExposure = 1.32 - day * 0.26;
+    this.mood = day > 0.6 ? 'day' : dusk > 0.35 ? 'dusk' : 'night';
+    this.shadowMoved = true;
+  }
+
   /** Swap the lighting palette for a deployment. */
   setMood(mood: 'day' | 'dusk' | 'night') {
     this.mood = mood;
+    this.timeOfDay = mood === 'night' ? 0.0 : mood === 'dusk' ? 0.75 : 0.5;
+    this.timeBucket = -1;
+    this.applyTime();
     const fog = this.scene.fog as THREE.FogExp2 | null;
     if (mood === 'night') {
       this.sunDir.set(0.34, 0.5, -0.42).normalize();

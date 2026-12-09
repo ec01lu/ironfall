@@ -9,7 +9,7 @@
  *
  * Changes to this file go through the lead.
  */
-import { Heightfield } from './heightfield';
+import { Heightfield, LOCATIONS, ROADS, WATER_LEVEL, WORLD_HALF } from './heightfield';
 
 /* ------------------------------------------------------------------ */
 /* World shape                                                         */
@@ -29,10 +29,10 @@ export interface WorldConfig {
 
 export const DEFAULT_WORLD_CONFIG: WorldConfig = {
   seed: 20261204,
-  extent: 500,
+  extent: WORLD_HALF,
   chunkSize: 100,
-  viewChunks: 5,
-  waterLevel: -50,
+  viewChunks: 8,
+  waterLevel: WATER_LEVEL,
 };
 
 export type BiomeId = 'sand' | 'scrub' | 'forest' | 'rock' | 'coast' | 'water';
@@ -161,11 +161,11 @@ export interface WorldApi {
 /* ------------------------------------------------------------------ */
 
 const SITE_SEEDS: { id: string; x: number; z: number; radius: number }[] = [
-  { id: 'spawn', x: 24, z: 30, radius: 26 },
-  { id: 'checkpoint', x: 68, z: -8, radius: 20 },
-  { id: 'compound', x: 0, z: -60, radius: 24 },
-  { id: 'ridge', x: -128, z: -250, radius: 22 },
-  { id: 'village', x: 150, z: -40, radius: 20 },
+  { id: 'spawn', x: LOCATIONS.spawn.x, z: LOCATIONS.spawn.z, radius: 26 },
+  { id: 'checkpoint', x: LOCATIONS.checkpoint.x, z: LOCATIONS.checkpoint.z, radius: 20 },
+  { id: 'compound', x: LOCATIONS.compound.x, z: LOCATIONS.compound.z, radius: 24 },
+  { id: 'ridge', x: LOCATIONS.ridge.x, z: LOCATIONS.ridge.z, radius: 22 },
+  { id: 'village', x: LOCATIONS.village.x, z: LOCATIONS.village.z, radius: 20 },
 ];
 
 class ValleyWorldApi implements WorldApi {
@@ -211,12 +211,12 @@ class ValleyWorldApi implements WorldApi {
     return { id, grass: b.grass, rock: b.rock, moisture: Math.max(0, moisture) };
   }
 
-  isWater(_x: number, _z: number) {
-    return false;
+  isWater(x: number, z: number) {
+    return this.hf.isWater(x, z);
   }
 
-  waterDepthAt(_x: number, _z: number) {
-    return 0;
+  waterDepthAt(x: number, z: number) {
+    return this.hf.waterDepth(x, z);
   }
 
   sites() {
@@ -256,11 +256,11 @@ class ValleyWorldApi implements WorldApi {
   }
 
   spawn() {
-    return { x: 24, z: 30 };
+    return { x: LOCATIONS.spawn.x, z: LOCATIONS.spawn.z };
   }
 
   roads(): [number, number][][] {
-    return [[[28, 38], [27, 24], [30, 10], [36, -4], [34, -18], [24, -28], [12, -33], [0, -34]]];
+    return ROADS;
   }
 
   registerChunkConsumer(consumer: ChunkConsumer) {

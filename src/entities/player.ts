@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CollisionWorld, Surface } from '../core/collision';
 import { Input } from '../core/input';
-import { Heightfield } from '../world/heightfield';
+import { Heightfield, PLAY_RADIUS } from '../world/heightfield';
 import { clamp, clamp01, damp, lerp, Spring, smoothstep5 } from '../core/utils';
 
 const _fwd = new THREE.Vector3();
@@ -282,8 +282,8 @@ export class Player {
 
     // Keep inside the playable area.
     const rad = Math.hypot(this.pos.x, this.pos.z);
-    if (rad > 470) {
-      const k = 470 / rad;
+    if (rad > PLAY_RADIUS) {
+      const k = PLAY_RADIUS / rad;
       this.pos.x *= k;
       this.pos.z *= k;
     }

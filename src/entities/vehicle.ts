@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '../core/collision';
-import { Heightfield, PLAY_RADIUS } from '../world/heightfield';
+import { Heightfield, LOCATIONS, PLAY_RADIUS } from '../world/heightfield';
 import { Input } from '../core/input';
 import { clamp, damp } from '../core/utils';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -364,10 +364,10 @@ function clearSpot(hf: Heightfield, collision: CollisionWorld, x: number, z: num
 export function createVehicles(scene: THREE.Scene, hf: Heightfield, collision: CollisionWorld): Vehicle[] {
   // On the dirt track and the relay apron, where there is room to drive.
   const spots: [number, number, number, VehicleKind, number][] = [
-    [30, 16, 0.2, 'jeep', 0x5c6148],
-    [36, -4, -1.2, 'truck', 0x6b6247],
-    [12, -33, 2.0, 'jeep', 0x4d5340],
-    [-122, -252, 1.2, 'truck', 0x5a5040],
+    [LOCATIONS.spawn.x + 14, LOCATIONS.spawn.z - 4, 0.2, 'jeep', 0x5c6148],
+    [LOCATIONS.spawn.x - 16, LOCATIONS.spawn.z + 18, -1.2, 'truck', 0x6b6247],
+    [LOCATIONS.checkpoint.x + 8, LOCATIONS.checkpoint.z + 18, 2.0, 'jeep', 0x4d5340],
+    [LOCATIONS.ridge.x - 14, LOCATIONS.ridge.z + 10, 1.2, 'truck', 0x5a5040],
   ];
   return spots.map(([x, z, yaw, kind, color]) => {
     const [px, pz] = clearSpot(hf, collision, x, z);

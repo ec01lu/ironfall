@@ -13,7 +13,7 @@ import { AudioEngine } from './core/audio';
 
 import { Heightfield, LOCATIONS, PLAY_RADIUS } from './world/heightfield';
 import { createWorldApi, WorldApi } from './world/api';
-import { buildTerrain } from './world/terrain';
+import { buildTerrain, Terrain } from './world/terrain';
 import { Sky } from './world/sky';
 import { Level } from './world/outpost';
 import { ResourceField } from './world/resources';
@@ -132,6 +132,7 @@ export class Game {
   optic = new OpticOverlay();
   audio = new AudioEngine();
   hf = new Heightfield();
+  terrain!: Terrain;
   /** Shared open-world contract; the world lane grows the real implementation. */
   world: WorldApi = createWorldApi(this.hf);
   collision = new CollisionWorld();
@@ -332,11 +333,7 @@ export class Game {
     });
 
     this.hud.init({
-      onStart: () => {
-        // The open world has one mood; there is no deployment briefing.
-        this.sky.setMood('day');
-        this.startNew();
-      },
+      onStart: () => this.startNew(),
       onContinue: () => this.loadGame(),
       onResume: () => this.resume(),
       onAbort: () => this.toMenu(true),
@@ -353,10 +350,12 @@ export class Game {
     this.hud.setLoading(0.14, 'SCULPTING KILO VALLEY');
     await frameWait();
     this.sky = new Sky(this.scene, this.renderer);
+    // The day/night clock lives in the sky; the world contract reads it.
+    this.world.timeOfDay = () => this.sky.timeOfDay;
 
     this.hud.setLoading(0.3, 'GROWING SCRUB AND ROCK');
     await frameWait(16);
-    buildTerrain(this.scene, this.hf, this.collision);
+    this.terrain = buildTerrain(this.scene, this.hf, this.collision);
 
     this.hud.setLoading(0.5, 'RAISING OUTPOST KILO');
     await frameWait();
@@ -601,7 +600,6 @@ export class Game {
     this.viewmodel.setVisible(true);
     this.showMeleeRig(true);
     if (this.relayBeacon) this.relayBeacon.material = this.relayBeacon.material;
-    if (this.sky) this.sky.setMood('day');
     const spawn = this.world.spawn();
     this.player.spawn(spawn.x, spawn.z, 0.3);
     this.player.health = 100;
@@ -2048,14 +2046,14 @@ export class Game {
     const defs: {
       id: string; x: number; z: number; label: string; items: { id: ItemId; count: number }[]; weapon?: WeaponId;
     }[] = [
-      { id: 'fob', x: 30, z: 32, label: 'RESUPPLY CRATE', items: [{ id: 'ammo9', count: 36 }, { id: 'bandage', count: 2 }, { id: 'ration', count: 1 }] },
-      { id: 'cp', x: 82, z: -10, label: 'CHECKPOINT CACHE', items: [{ id: 'ammo12g', count: 16 }, { id: 'ammo9', count: 24 }, { id: 'medkit', count: 1 }, { id: 'scrap', count: 6 }], weapon: 'shotgun' },
-      { id: 'outA', x: 12, z: -44, label: 'SUPPLY CRATE', items: [{ id: 'ammo556', count: 45 }, { id: 'ration', count: 2 }, { id: 'cloth', count: 12 }], weapon: 'rifle' },
-      { id: 'outB', x: 19, z: -74, label: 'WEAPONS LOCKER', items: [{ id: 'ammo9', count: 60 }, { id: 'ammo12g', count: 24 }, { id: 'scrap', count: 15 }], weapon: 'smg' },
-      { id: 'outC', x: -21, z: -74, label: 'MEDICAL CACHE', items: [{ id: 'medkit', count: 2 }, { id: 'bandage', count: 2 }, { id: 'cloth', count: 10 }], weapon: 'dmr' },
-      { id: 'outD', x: -16, z: -72, label: 'COMMAND CRATE', items: [{ id: 'ammo308', count: 10 }, { id: 'medkit', count: 1 }], weapon: 'sniper' },
-      { id: 'ridge', x: -132, z: -248, label: 'RELAY CACHE', items: [{ id: 'ammo308', count: 10 }, { id: 'ammo556', count: 45 }, { id: 'medkit', count: 1 }, { id: 'bandage', count: 2 }] },
-      { id: 'village', x: 160, z: -48, label: 'VILLAGE STASH', items: [{ id: 'ration', count: 2 }, { id: 'cloth', count: 10 }, { id: 'scrap', count: 5 }], weapon: 'revolver' },
+      { id: 'fob', x: LOCATIONS.spawn.x + 10, z: LOCATIONS.spawn.z - 10, label: 'RESUPPLY CRATE', items: [{ id: 'ammo9', count: 36 }, { id: 'bandage', count: 2 }, { id: 'ration', count: 1 }] },
+      { id: 'cp', x: LOCATIONS.checkpoint.x + 14, z: LOCATIONS.checkpoint.z + 8, label: 'CHECKPOINT CACHE', items: [{ id: 'ammo12g', count: 16 }, { id: 'ammo9', count: 24 }, { id: 'medkit', count: 1 }, { id: 'scrap', count: 6 }], weapon: 'shotgun' },
+      { id: 'outA', x: LOCATIONS.compound.x + 12, z: LOCATIONS.compound.z + 16, label: 'SUPPLY CRATE', items: [{ id: 'ammo556', count: 45 }, { id: 'ration', count: 2 }, { id: 'cloth', count: 12 }], weapon: 'rifle' },
+      { id: 'outB', x: LOCATIONS.compound.x + 19, z: LOCATIONS.compound.z - 14, label: 'WEAPONS LOCKER', items: [{ id: 'ammo9', count: 60 }, { id: 'ammo12g', count: 24 }, { id: 'scrap', count: 15 }], weapon: 'smg' },
+      { id: 'outC', x: LOCATIONS.compound.x - 21, z: LOCATIONS.compound.z - 14, label: 'MEDICAL CACHE', items: [{ id: 'medkit', count: 2 }, { id: 'bandage', count: 2 }, { id: 'cloth', count: 10 }], weapon: 'dmr' },
+      { id: 'outD', x: LOCATIONS.compound.x - 16, z: LOCATIONS.compound.z - 12, label: 'COMMAND CRATE', items: [{ id: 'ammo308', count: 10 }, { id: 'medkit', count: 1 }], weapon: 'sniper' },
+      { id: 'ridge', x: LOCATIONS.ridge.x - 4, z: LOCATIONS.ridge.z + 2, label: 'RELAY CACHE', items: [{ id: 'ammo308', count: 10 }, { id: 'ammo556', count: 45 }, { id: 'medkit', count: 1 }, { id: 'bandage', count: 2 }] },
+      { id: 'village', x: LOCATIONS.village.x + 10, z: LOCATIONS.village.z - 8, label: 'VILLAGE STASH', items: [{ id: 'ration', count: 2 }, { id: 'cloth', count: 10 }, { id: 'scrap', count: 5 }], weapon: 'revolver' },
     ];
     for (const d of defs) {
       const y = this.hf.height(d.x, d.z);
@@ -2248,9 +2246,10 @@ export class Game {
     const hTower2 = this.hf.height(cx + 29, cz - 22) + 5.58;
     const hRoof = this.hf.height(cx - 12, cz - 14) + 6.67;
     // Checkpoint.
-    this.spawnEnemyAt(64, 0, 'grunt');
-    this.spawnEnemyAt(80, -14, 'grunt');
-    this.spawnEnemyAt(60, -22, 'grunt', undefined, false);
+    const cp = LOCATIONS.checkpoint;
+    this.spawnEnemyAt(cp.x - 16, cp.z + 10, 'grunt');
+    this.spawnEnemyAt(cp.x + 14, cp.z - 8, 'grunt');
+    this.spawnEnemyAt(cp.x - 4, cp.z - 22, 'grunt', undefined, false);
     // Compound towers and rooftops.
     this.spawnEnemyAt(cx - 29, cz - 22, 'marksman', hTower, false, 0.6);
     this.spawnEnemyAt(cx + 29, cz - 22, 'marksman', hTower2, false, -0.6);
@@ -2269,14 +2268,15 @@ export class Game {
     for (const e of compoundGuards) e.dormant = true;
     // Roaming patrols. Spawn them before the dormancy pass so the campaign
     // opening is not a live firefight around the FOB.
-    this.spawnEnemyAt(44, 12, 'grunt');
-    this.spawnEnemyAt(48, 5, 'grunt');
-    this.spawnEnemyAt(52, -8, 'grunt');
-    this.spawnEnemyAt(-14, -72, 'grunt');
-    this.spawnEnemyAt(-19, -67, 'grunt');
-    this.spawnEnemyAt(-30, -80, 'grunt');
-    this.spawnEnemyAt(124, -44, 'grunt');
-    this.spawnEnemyAt(-108, -210, 'grunt', undefined, false);
+    const fob = LOCATIONS.spawn;
+    this.spawnEnemyAt(fob.x + 24, fob.z - 18, 'grunt');
+    this.spawnEnemyAt(fob.x + 28, fob.z - 25, 'grunt');
+    this.spawnEnemyAt(fob.x + 32, fob.z - 38, 'grunt');
+    this.spawnEnemyAt(cx - 14, cz - 12, 'grunt');
+    this.spawnEnemyAt(cx - 19, cz - 7, 'grunt');
+    this.spawnEnemyAt(cx - 30, cz - 20, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.village.x + 10, LOCATIONS.village.z + 6, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.ridge.x - 8, LOCATIONS.ridge.z - 10, 'grunt', undefined, false);
     // Every Conquest flag keeps a garrison so no point falls unopposed. A
     // flag that already has two hostiles in its ring is left as it is.
     for (const def of NIGHT_RAID_FLAGS) {
@@ -2325,9 +2325,9 @@ export class Game {
       let z = r.z + Math.sin(a) * dist;
       // Keep spawns inside the playable valley.
       const len = Math.hypot(x, z);
-      if (len > 440) {
-        x *= 440 / len;
-        z *= 440 / len;
+      if (len > PLAY_RADIUS - 40) {
+        x *= (PLAY_RADIUS - 40) / len;
+        z *= (PLAY_RADIUS - 40) / len;
       }
       const type: EnemyType = wave >= 3 && i === 1 ? 'heavy' : i === 0 && wave > 0 ? 'marksman' : 'grunt';
       const e = this.spawnEnemyAt(x, z, type, undefined, true, 0);
@@ -2370,8 +2370,8 @@ export class Game {
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU + Math.random() * 0.6;
       const r = 30 + Math.random() * 12;
-      const x = clamp(base.x + Math.cos(a) * r, -430, 430);
-      const z = clamp(base.z + Math.sin(a) * r, -430, 430);
+      const x = clamp(base.x + Math.cos(a) * r, -PLAY_RADIUS + 40, PLAY_RADIUS - 40);
+      const z = clamp(base.z + Math.sin(a) * r, -PLAY_RADIUS + 40, PLAY_RADIUS - 40);
       // The armoured heavy only joins once the player has a real primary.
       const type: EnemyType = i === 0 ? 'marksman' : i === 1 && hasPrimary ? 'heavy' : 'grunt';
       const e = this.spawnEnemyAt(x, z, type);
@@ -2968,6 +2968,7 @@ export class Game {
     if (this.state === 'menu' || this.state === 'loading') {
       this.menuTime += dt;
       this.updateMenuCamera(dt);
+      if (this.player) this.terrain?.update(this.player.pos);
       this.level?.update(dt);
       this.building?.updateAnim(dt);
       this.sky?.update(dt, this.camera.position);
@@ -3130,6 +3131,7 @@ export class Game {
     }
 
     // World sim.
+    this.terrain.update(this.player.pos);
     this.updateEnemies(dt);
     this.updateSquad(dt);
     this.updateBullets(dt);
