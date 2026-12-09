@@ -1,6 +1,10 @@
-@font-face{font-family:'Barlow';font-style:normal;font-weight:400;font-display:swap;src:url('Barlow-400.woff2') format('woff2');}
-@font-face{font-family:'Barlow';font-style:normal;font-weight:500;font-display:swap;src:url('Barlow-500.woff2') format('woff2');}
-@font-face{font-family:'Barlow';font-style:normal;font-weight:600;font-display:swap;src:url('Barlow-600.woff2') format('woff2');}
-@font-face{font-family:'Barlow Condensed';font-style:normal;font-weight:500;font-display:swap;src:url('BarlowCondensed-500.woff2') format('woff2');}
-@font-face{font-family:'Barlow Condensed';font-style:normal;font-weight:600;font-display:swap;src:url('BarlowCondensed-600.woff2') format('woff2');}
-@font-face{font-family:'Barlow Condensed';font-style:normal;font-weight:700;font-display:swap;src:url('BarlowCondensed-700.woff2') format('woff2');}
+/* Ironfall type. Self-hosted woff2, no CDN at runtime.
+   Saira + Saira Condensed + Saira Stencil One + Chivo Mono,
+   all SIL Open Font License 1.1 - see THIRD_PARTY_NOTICES. */
+
+@font-face { font-family: 'Saira'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('Saira-var.woff2') format('woff2'); }
+@font-face { font-family: 'Saira Condensed'; font-style: normal; font-weight: 500; font-display: swap; src: url('SairaCondensed-500.woff2') format('woff2'); }
+@font-face { font-family: 'Saira Condensed'; font-style: normal; font-weight: 600; font-display: swap; src: url('SairaCondensed-600.woff2') format('woff2'); }
+@font-face { font-family: 'Saira Condensed'; font-style: normal; font-weight: 700; font-display: swap; src: url('SairaCondensed-700.woff2') format('woff2'); }
+@font-face { font-family: 'Saira Stencil One'; font-style: normal; font-weight: 400; font-display: swap; src: url('SairaStencilOne-400.woff2') format('woff2'); }
+@font-face { font-family: 'Chivo Mono'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('ChivoMono-var.woff2') format('woff2'); }
