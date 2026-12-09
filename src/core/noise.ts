@@ -80,6 +80,28 @@ export class Simplex2 {
     return sum / norm;
   }
 
+  /** Billowy fbm in 0..1, good for dune and cloud-like terrain. */
+  billow(x: number, y: number, octaves = 4, lacunarity = 2.0, gain = 0.5): number {
+    let amp = 1, freq = 1, sum = 0, norm = 0;
+    for (let o = 0; o < octaves; o++) {
+      sum += Math.abs(this.noise(x * freq, y * freq)) * amp;
+      norm += amp;
+      amp *= gain;
+      freq *= lacunarity;
+    }
+    return sum / norm;
+  }
+
+  /**
+   * Domain-warped fbm: bends the field with two offset noise samples so
+   * coastlines and mountain belts stop looking like blobs.
+   */
+  warped(x: number, y: number, octaves = 4, strength = 0.6, scale = 1): number {
+    const wx = this.noise(x * scale + 17.3, y * scale - 9.1);
+    const wy = this.noise(x * scale - 41.7, y * scale + 23.5);
+    return this.fbm(x + wx * strength, y + wy * strength, octaves);
+  }
+
   ridged(x: number, y: number, octaves = 4): number {
     let amp = 1, freq = 1, sum = 0, norm = 0;
     for (let o = 0; o < octaves; o++) {

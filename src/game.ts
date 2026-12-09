@@ -12,7 +12,8 @@ import { CollisionWorld, Surface } from './core/collision';
 import { AudioEngine } from './core/audio';
 
 import { Heightfield, LOCATIONS, PLAY_RADIUS } from './world/heightfield';
-import { buildTerrain } from './world/terrain';
+import { createWorldApi, WorldApi } from './world/api';
+import { buildTerrain, TerrainStreamer } from './world/terrain';
 import { Sky } from './world/sky';
 import { Level } from './world/outpost';
 import { ResourceField } from './world/resources';
@@ -33,7 +34,7 @@ import { Effects } from './fx/effects';
 import { HUD, GameSettings, HotSlot, KitView, ContactView, CONTACT_RANGE } from './ui/hud';
 import { OpticOverlay } from './ui/optic';
 import { WorldMap, WorldMapData } from './ui/worldmap';
-import { WEAPON_ICON, iconSvg } from './items/icons';
+import { WEAPON_ICON, MELEE_ICONS, iconSvg } from './items/icons';
 import { Inventory } from './items/inventory';
 import { Hotbar, HotbarEntry, MeleeId } from './items/hotbar';
 import { AMMO_FOR, ITEMS, ItemId, START_INVENTORY } from './items/items';
@@ -131,6 +132,9 @@ export class Game {
   optic = new OpticOverlay();
   audio = new AudioEngine();
   hf = new Heightfield();
+  terrain!: TerrainStreamer;
+  /** Shared open-world contract; the world lane grows the real implementation. */
+  world: WorldApi = createWorldApi(this.hf);
   collision = new CollisionWorld();
   sky!: Sky;
   level!: Level;
@@ -171,7 +175,7 @@ export class Game {
   buildMode = false;
   selectedSlot = 3;
   mode: 'gun' | 'melee' = 'gun';
-  meleeTool: MeleeId = 'rock';
+  meleeTool: MeleeId = 'bare';
   meleeSwinging = false;
   meleeT = 0;
   meleeHit = false;
@@ -329,12 +333,7 @@ export class Game {
     });
 
     this.hud.init({
-      onDeploy: () => this.hud.openDeploy(),
-      onStart: () => {
-        // The open world has one mood; deployment is a briefing, not a shop.
-        this.sky.setMood('day');
-        this.startNew();
-      },
+      onStart: () => this.startNew(),
       onContinue: () => this.loadGame(),
       onResume: () => this.resume(),
       onAbort: () => this.toMenu(true),
@@ -351,10 +350,12 @@ export class Game {
     this.hud.setLoading(0.14, 'SCULPTING KILO VALLEY');
     await frameWait();
     this.sky = new Sky(this.scene, this.renderer);
+    // The day/night clock lives in the sky; the world contract reads it.
+    this.world.timeOfDay = () => this.sky.timeOfDay;
 
     this.hud.setLoading(0.3, 'GROWING SCRUB AND ROCK');
     await frameWait(16);
-    buildTerrain(this.scene, this.hf, this.collision);
+    this.terrain = buildTerrain(this.scene, this.hf, this.collision);
 
     this.hud.setLoading(0.5, 'RAISING OUTPOST KILO');
     await frameWait();
@@ -555,7 +556,7 @@ export class Game {
     this.worldMap?.close();
     this.mapOpen = false;
     this.mode = 'melee';
-    this.meleeTool = 'rock';
+    this.meleeTool = 'bare';
     this.selectedHotbar = 0;
     this.selectedSlot = 0;
     this.player.scoped = false;
@@ -590,17 +591,17 @@ export class Game {
     this.arsenal.current.mag = this.arsenal.current.def.magSize;
     this.arsenal.currentIndex = 0;
     this.hotbar = new Hotbar();
-    this.hotbar.assign(0, { kind: 'melee', id: 'rock' });
+    this.hotbar.assign(0, { kind: 'melee', id: 'bare' });
     this.hotbar.assign(1, { kind: 'weapon', id: 'revolver' });
     this.hotbar.onChange = () => this.syncHudNow();
     this.threat = this.computeThreat();
 
     for (const m of this.fuelCellMeshes) m.visible = true;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee('rock', true);
+    this.showMeleeRig(true);
     if (this.relayBeacon) this.relayBeacon.material = this.relayBeacon.material;
-    if (this.sky) this.sky.setMood('day');
-    this.player.spawn(LOCATIONS.spawn.x, LOCATIONS.spawn.z, 0.3);
+    const spawn = this.world.spawn();
+    this.player.spawn(spawn.x, spawn.z, 0.3);
     this.player.health = 100;
     this.spawnGarrison();
     this.createLootCrates();
@@ -648,7 +649,9 @@ export class Game {
     if (this.state !== 'playing' && this.state !== 'paused' && this.state !== 'dead') return;
     try {
       const data = {
-        v: 3,
+        v: 4,
+        seed: this.world.config.seed,
+        extent: this.world.config.extent,
         px: this.player.pos.x, py: this.player.pos.y, pz: this.player.pos.z,
         yaw: this.player.yaw, pitch: this.player.pitch,
         health: this.player.health,
@@ -720,13 +723,19 @@ export class Game {
     this.arsenal.allowed = this.unlocked;
     for (const w of Object.values(this.arsenal.weapons)) w.mag = data.mags?.[w.def.id] ?? (this.unlocked.has(w.def.id) ? w.def.magSize : 0);
     this.hotbar.restore(data.hotbar);
+    // Older saves spawned with a rock; bare hands replaced it.
+    for (let i = 0; i < Hotbar.SIZE; i++) {
+      const e = this.hotbar.get(i);
+      if (e?.kind === 'melee' && e.id === 'rock') this.hotbar.slots[i] = { kind: 'melee', id: 'bare' };
+    }
     if (!this.hotbar.slots.some(Boolean)) {
-      this.hotbar.assign(0, { kind: 'melee', id: 'rock' });
+      this.hotbar.assign(0, { kind: 'melee', id: 'bare' });
       this.hotbar.assign(1, { kind: 'weapon', id: 'revolver' });
     }
     this.hotbar.onChange = () => this.syncHudNow();
     this.selectedHotbar = clamp(data.slot ?? 0, 0, 5);
-    this.meleeTool = (data.melee as MeleeId) ?? 'rock';
+    this.meleeTool = (data.melee as MeleeId) ?? 'bare';
+    if (this.meleeTool === 'rock') this.meleeTool = 'bare';
     this.mode = data.mode === 'melee' ? 'melee' : 'gun';
     const cur = data.weapon as WeaponId | undefined;
     if (cur && this.unlocked.has(cur)) this.arsenal.current = this.arsenal.weapons[cur];
@@ -772,7 +781,7 @@ export class Game {
     this.player.pitch = data.pitch ?? 0;
     this.player.health = Math.max(35, data.health ?? 100);
     this.spawnSquad();
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
     this.threat = this.computeThreat();
     this.applyThreat();
@@ -945,6 +954,8 @@ export class Game {
 
   private mapData(): WorldMapData {
     return {
+      extent: this.world.config.extent,
+      roads: this.world.roads(),
       player: { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw },
       enemies: this.enemies.filter((e) => !e.dead).map((e) => ({ x: e.pos.x, z: e.pos.z })),
       activities: { ...this.activities },
@@ -1094,15 +1105,24 @@ export class Game {
     return this.settings.sensitivity * mul;
   }
 
-  /** Only the rock is guaranteed; the hatchet and pickaxe are crafted or found. */
+  /** Bare hands are always with you; the hatchet and pickaxe are crafted or found. */
   hasMelee(id: MeleeId) {
-    return id === 'rock' || this.inventory.count(id) > 0;
+    return id === 'bare' || (id !== 'rock' && this.inventory.count(id) > 0);
   }
 
   private ownedMelee(): MeleeId[] {
-    const list: MeleeId[] = ['rock'];
+    const list: MeleeId[] = ['bare'];
     for (const id of ['hatchet', 'pickaxe'] as const) if (this.inventory.count(id) > 0) list.push(id);
     return list;
+  }
+
+  /**
+   * Show the melee rig for what is in hand. Bare hands have no rig yet, so
+   * hide every tool rather than drawing a rock the player does not have.
+   */
+  private showMeleeRig(active: boolean) {
+    if (this.meleeTool === 'bare') this.viewmodel.setMelee('rock', false);
+    else this.viewmodel.setMelee(this.meleeTool, active);
   }
 
   selectMelee() {
@@ -1114,7 +1134,7 @@ export class Game {
     this.player.scoped = false;
     this.player.adsT = 0;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee(this.meleeTool, true);
+    this.showMeleeRig(true);
     this.audio.weaponSwitch();
     this.syncHudNow();
   }
@@ -1148,7 +1168,7 @@ export class Game {
     this.selectedSlot = slot >= 0 ? slot : 0;
     if (slot >= 0) this.selectedHotbar = slot;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee(this.meleeTool, false);
+    this.showMeleeRig(false);
     this.arsenal.select(id);
     this.viewmodel.activate(id);
     this.audio.weaponSwitch();
@@ -1174,7 +1194,7 @@ export class Game {
     const i = owned.indexOf(this.meleeTool);
     this.meleeTool = owned[(i + 1) % owned.length];
     this.hotbar.assign(0, { kind: 'melee', id: this.meleeTool });
-    this.viewmodel.setMelee(this.meleeTool, this.mode === 'melee');
+    this.showMeleeRig(this.mode === 'melee');
     this.audio.weaponSwitch();
     this.syncHudNow();
   }
@@ -1280,7 +1300,7 @@ export class Game {
     this.hud.closeBuildDock();
     this.viewmodel.setVisible(true);
     this.mode = 'gun';
-    this.viewmodel.setMelee(this.meleeTool, false);
+    this.showMeleeRig(false);
     this.viewmodel.activate(this.arsenal.current.def.id);
   }
 
@@ -1493,7 +1513,7 @@ export class Game {
     if (r.out.id === 'hatchet' || r.out.id === 'pickaxe') {
       this.meleeTool = r.out.id;
       this.hotbar.assign(0, { kind: 'melee', id: r.out.id });
-      if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+      if (this.mode === 'melee') this.showMeleeRig(true);
     }
     this.hud.refreshCrafting(this.inventory);
     this.hud.refreshInventory(this.inventory, this.kitView());
@@ -1870,7 +1890,7 @@ export class Game {
     this.player.shake = Math.max(this.player.shake, 0.06);
     if (node) {
       const before = node.dead;
-      const yields = this.resources.harvest(node, this.meleeTool, dir);
+      const yields = this.resources.harvest(node, this.meleeTool === 'bare' ? 'none' : this.meleeTool, dir);
       const point = new THREE.Vector3(node.x, node.y + 1.1, node.z);
       this.effects.debris(point, dir, 5);
       this.audio.impact(node.type === 'tree' || node.type === 'hemp' || node.type === 'berry' ? 'wood' : 'stone', 1, 0);
@@ -1897,7 +1917,7 @@ export class Game {
       bestDist = dist;
     }
     if (best) {
-      const dmg = this.meleeTool === 'hatchet' ? 58 : this.meleeTool === 'pickaxe' ? 42 : 30;
+      const dmg = this.meleeTool === 'hatchet' ? 58 : this.meleeTool === 'pickaxe' ? 42 : this.meleeTool === 'bare' ? 16 : 30;
       const point = origin.clone().addScaledVector(dir, 1.7);
       this.effects.bloodBurst(point, dir);
       this.damageEnemy(best, dmg, false, point, dir, bestDist, this.meleeTool.toUpperCase());
@@ -2026,14 +2046,14 @@ export class Game {
     const defs: {
       id: string; x: number; z: number; label: string; items: { id: ItemId; count: number }[]; weapon?: WeaponId;
     }[] = [
-      { id: 'fob', x: 30, z: 32, label: 'RESUPPLY CRATE', items: [{ id: 'ammo9', count: 36 }, { id: 'bandage', count: 2 }, { id: 'ration', count: 1 }] },
-      { id: 'cp', x: 82, z: -10, label: 'CHECKPOINT CACHE', items: [{ id: 'ammo12g', count: 16 }, { id: 'ammo9', count: 24 }, { id: 'medkit', count: 1 }, { id: 'scrap', count: 6 }], weapon: 'shotgun' },
-      { id: 'outA', x: 12, z: -44, label: 'SUPPLY CRATE', items: [{ id: 'ammo556', count: 45 }, { id: 'ration', count: 2 }, { id: 'cloth', count: 12 }], weapon: 'rifle' },
-      { id: 'outB', x: 19, z: -74, label: 'WEAPONS LOCKER', items: [{ id: 'ammo9', count: 60 }, { id: 'ammo12g', count: 24 }, { id: 'scrap', count: 15 }], weapon: 'smg' },
-      { id: 'outC', x: -21, z: -74, label: 'MEDICAL CACHE', items: [{ id: 'medkit', count: 2 }, { id: 'bandage', count: 2 }, { id: 'cloth', count: 10 }], weapon: 'dmr' },
-      { id: 'outD', x: -16, z: -72, label: 'COMMAND CRATE', items: [{ id: 'ammo308', count: 10 }, { id: 'medkit', count: 1 }], weapon: 'sniper' },
-      { id: 'ridge', x: -132, z: -248, label: 'RELAY CACHE', items: [{ id: 'ammo308', count: 10 }, { id: 'ammo556', count: 45 }, { id: 'medkit', count: 1 }, { id: 'bandage', count: 2 }] },
-      { id: 'village', x: 160, z: -48, label: 'VILLAGE STASH', items: [{ id: 'ration', count: 2 }, { id: 'cloth', count: 10 }, { id: 'scrap', count: 5 }], weapon: 'revolver' },
+      { id: 'fob', x: LOCATIONS.spawn.x + 10, z: LOCATIONS.spawn.z - 10, label: 'RESUPPLY CRATE', items: [{ id: 'ammo9', count: 36 }, { id: 'bandage', count: 2 }, { id: 'ration', count: 1 }] },
+      { id: 'cp', x: LOCATIONS.checkpoint.x + 14, z: LOCATIONS.checkpoint.z + 8, label: 'CHECKPOINT CACHE', items: [{ id: 'ammo12g', count: 16 }, { id: 'ammo9', count: 24 }, { id: 'medkit', count: 1 }, { id: 'scrap', count: 6 }], weapon: 'shotgun' },
+      { id: 'outA', x: LOCATIONS.compound.x + 12, z: LOCATIONS.compound.z + 16, label: 'SUPPLY CRATE', items: [{ id: 'ammo556', count: 45 }, { id: 'ration', count: 2 }, { id: 'cloth', count: 12 }], weapon: 'rifle' },
+      { id: 'outB', x: LOCATIONS.compound.x + 19, z: LOCATIONS.compound.z - 14, label: 'WEAPONS LOCKER', items: [{ id: 'ammo9', count: 60 }, { id: 'ammo12g', count: 24 }, { id: 'scrap', count: 15 }], weapon: 'smg' },
+      { id: 'outC', x: LOCATIONS.compound.x - 21, z: LOCATIONS.compound.z - 14, label: 'MEDICAL CACHE', items: [{ id: 'medkit', count: 2 }, { id: 'bandage', count: 2 }, { id: 'cloth', count: 10 }], weapon: 'dmr' },
+      { id: 'outD', x: LOCATIONS.compound.x - 16, z: LOCATIONS.compound.z - 12, label: 'COMMAND CRATE', items: [{ id: 'ammo308', count: 10 }, { id: 'medkit', count: 1 }], weapon: 'sniper' },
+      { id: 'ridge', x: LOCATIONS.ridge.x - 4, z: LOCATIONS.ridge.z + 2, label: 'RELAY CACHE', items: [{ id: 'ammo308', count: 10 }, { id: 'ammo556', count: 45 }, { id: 'medkit', count: 1 }, { id: 'bandage', count: 2 }] },
+      { id: 'village', x: LOCATIONS.village.x + 10, z: LOCATIONS.village.z - 8, label: 'VILLAGE STASH', items: [{ id: 'ration', count: 2 }, { id: 'cloth', count: 10 }, { id: 'scrap', count: 5 }], weapon: 'revolver' },
     ];
     for (const d of defs) {
       const y = this.hf.height(d.x, d.z);
@@ -2226,9 +2246,10 @@ export class Game {
     const hTower2 = this.hf.height(cx + 29, cz - 22) + 5.58;
     const hRoof = this.hf.height(cx - 12, cz - 14) + 6.67;
     // Checkpoint.
-    this.spawnEnemyAt(64, 0, 'grunt');
-    this.spawnEnemyAt(80, -14, 'grunt');
-    this.spawnEnemyAt(60, -22, 'grunt', undefined, false);
+    const cp = LOCATIONS.checkpoint;
+    this.spawnEnemyAt(cp.x - 16, cp.z + 10, 'grunt');
+    this.spawnEnemyAt(cp.x + 14, cp.z - 8, 'grunt');
+    this.spawnEnemyAt(cp.x - 4, cp.z - 22, 'grunt', undefined, false);
     // Compound towers and rooftops.
     this.spawnEnemyAt(cx - 29, cz - 22, 'marksman', hTower, false, 0.6);
     this.spawnEnemyAt(cx + 29, cz - 22, 'marksman', hTower2, false, -0.6);
@@ -2247,14 +2268,15 @@ export class Game {
     for (const e of compoundGuards) e.dormant = true;
     // Roaming patrols. Spawn them before the dormancy pass so the campaign
     // opening is not a live firefight around the FOB.
-    this.spawnEnemyAt(44, 12, 'grunt');
-    this.spawnEnemyAt(48, 5, 'grunt');
-    this.spawnEnemyAt(52, -8, 'grunt');
-    this.spawnEnemyAt(-14, -72, 'grunt');
-    this.spawnEnemyAt(-19, -67, 'grunt');
-    this.spawnEnemyAt(-30, -80, 'grunt');
-    this.spawnEnemyAt(124, -44, 'grunt');
-    this.spawnEnemyAt(-108, -210, 'grunt', undefined, false);
+    const fob = LOCATIONS.spawn;
+    this.spawnEnemyAt(fob.x + 24, fob.z - 18, 'grunt');
+    this.spawnEnemyAt(fob.x + 28, fob.z - 25, 'grunt');
+    this.spawnEnemyAt(fob.x + 32, fob.z - 38, 'grunt');
+    this.spawnEnemyAt(cx - 14, cz - 12, 'grunt');
+    this.spawnEnemyAt(cx - 19, cz - 7, 'grunt');
+    this.spawnEnemyAt(cx - 30, cz - 20, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.village.x + 10, LOCATIONS.village.z + 6, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.ridge.x - 8, LOCATIONS.ridge.z - 10, 'grunt', undefined, false);
     // Every Conquest flag keeps a garrison so no point falls unopposed. A
     // flag that already has two hostiles in its ring is left as it is.
     for (const def of NIGHT_RAID_FLAGS) {
@@ -2303,9 +2325,9 @@ export class Game {
       let z = r.z + Math.sin(a) * dist;
       // Keep spawns inside the playable valley.
       const len = Math.hypot(x, z);
-      if (len > 440) {
-        x *= 440 / len;
-        z *= 440 / len;
+      if (len > PLAY_RADIUS - 40) {
+        x *= (PLAY_RADIUS - 40) / len;
+        z *= (PLAY_RADIUS - 40) / len;
       }
       const type: EnemyType = wave >= 3 && i === 1 ? 'heavy' : i === 0 && wave > 0 ? 'marksman' : 'grunt';
       const e = this.spawnEnemyAt(x, z, type, undefined, true, 0);
@@ -2348,8 +2370,8 @@ export class Game {
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU + Math.random() * 0.6;
       const r = 30 + Math.random() * 12;
-      const x = clamp(base.x + Math.cos(a) * r, -430, 430);
-      const z = clamp(base.z + Math.sin(a) * r, -430, 430);
+      const x = clamp(base.x + Math.cos(a) * r, -PLAY_RADIUS + 40, PLAY_RADIUS - 40);
+      const z = clamp(base.z + Math.sin(a) * r, -PLAY_RADIUS + 40, PLAY_RADIUS - 40);
       // The armoured heavy only joins once the player has a real primary.
       const type: EnemyType = i === 0 ? 'marksman' : i === 1 && hasPrimary ? 'heavy' : 'grunt';
       const e = this.spawnEnemyAt(x, z, type);
@@ -2753,7 +2775,7 @@ export class Game {
     this.hud.banner('FIELD RECOVERY', 'BACK ON YOUR FEET', 'YOUR GEAR IS INTACT', 2.4);
     this.audio.setLowHealth(false);
     this.viewmodel.setVisible(true);
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
     this.player.updateCamera(0.016);
   }
@@ -2800,7 +2822,6 @@ export class Game {
   private syncHudNow() {
     if (!this.player) return;
     const w = this.arsenal.current;
-    this.hud.setLoadoutInfo(w.def.id, w.def.id, { [w.def.id]: w.mag });
     const slots: HotSlot[] = [];
     for (let i = 0; i < Hotbar.SIZE; i++) {
       const entry = this.hotbar.get(i);
@@ -2947,6 +2968,7 @@ export class Game {
     if (this.state === 'menu' || this.state === 'loading') {
       this.menuTime += dt;
       this.updateMenuCamera(dt);
+      if (this.player) this.terrain?.update(this.player.pos);
       this.level?.update(dt);
       this.building?.updateAnim(dt);
       this.sky?.update(dt, this.camera.position);
@@ -3095,7 +3117,7 @@ export class Game {
         this.building.update(this.player);
         if (this.input.mousePressed[0]) this.placeBuilding();
       } else if (this.mode === 'melee') {
-        this.viewmodel.setMelee(this.meleeTool, true);
+        this.showMeleeRig(true);
         this.viewmodel.updateMelee(dt, this.player, this.camera);
         this.viewmodel.setMeleeSwing(this.meleeSwinging ? this.meleeT : 0);
       } else {
@@ -3109,6 +3131,7 @@ export class Game {
     }
 
     // World sim.
+    this.terrain.update(this.player.pos);
     this.updateEnemies(dt);
     this.updateSquad(dt);
     this.updateBullets(dt);
@@ -3299,7 +3322,7 @@ export class Game {
     this.hud.banner('REVIVED', mate ? `${mate.name} GOT YOU UP` : 'SELF PATCH-UP', 'BACK IN THE FIGHT', 2.6);
     this.audio.setLowHealth(false);
     this.viewmodel.setVisible(true);
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
   }
 
@@ -3687,9 +3710,9 @@ function iconForItem(id: ItemId | null) {
   return iconSvg(id ?? 'bandage');
 }
 
-/** The rock borrows the stone glyph; hatchet and pickaxe have their own. */
+/** Bare hands, rock, hatchet and pickaxe each have their own glyph. */
 function meleeIcon(id: MeleeId) {
-  return iconSvg(id === 'rock' ? 'stone' : id);
+  return MELEE_ICONS[id] ?? iconSvg('bandage');
 }
 
 /** Free the GPU resources of a removed scene object (geometry + materials). */
