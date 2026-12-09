@@ -50,7 +50,7 @@ export function generateMainRoad(seed: number, from: RoadPoint = [40, 120]): Roa
   return pts;
 }
 
-const CELL = 32;
+const CELL = 48;
 
 /** A road polyline with a spatial hash for fast nearest-distance queries. */
 export class RoadPath {
@@ -96,7 +96,9 @@ export class RoadPath {
   nearest(x: number, z: number, rings = 2): RoadHit {
     const cx = Math.floor(x / CELL);
     const cz = Math.floor(z / CELL);
-    let best = Infinity;
+    // Compare squared distances: Math.hypot in the inner loop was most of the
+    // cost of the whole height query.
+    let best2 = Infinity;
     let bestIndex = -1;
     for (let r = 0; r <= rings; r++) {
       for (let dx = -r; dx <= r; dx++) {
@@ -107,19 +109,21 @@ export class RoadPath {
           if (!arr) continue;
           for (const i of arr) {
             const s = this.samples[i];
-            const d = Math.hypot(s.x - x, s.z - z);
-            if (d < best) {
-              best = d;
+            const ddx = s.x - x;
+            const ddz = s.z - z;
+            const d2 = ddx * ddx + ddz * ddz;
+            if (d2 < best2) {
+              best2 = d2;
               bestIndex = i;
             }
           }
         }
       }
-      // A hit in this ring is guaranteed to be closer than anything further.
-      if (bestIndex >= 0 && best <= r * CELL) break;
+      // Anything in a further ring is at least r*CELL away.
+      if (bestIndex >= 0 && best2 <= r * CELL * (r * CELL)) break;
     }
     const s = bestIndex >= 0 ? this.samples[bestIndex] : null;
-    return { dist: best, t: s ? s.t : 0, index: bestIndex, px: s ? s.x : x, pz: s ? s.z : z };
+    return { dist: bestIndex >= 0 ? Math.sqrt(best2) : Infinity, t: s ? s.t : 0, index: bestIndex, px: s ? s.x : x, pz: s ? s.z : z };
   }
 }
 

@@ -46,10 +46,44 @@ const RULES: Record<BiomeId, Rule[]> = {
     { kind: 'berry', weight: 0.5 },
     { kind: 'hemp', weight: 0.3 },
   ],
+  // Sprint 4 biomes: each has a different gather identity.
+  tundra: [
+    { kind: 'boulder', weight: 2 },
+    { kind: 'metal', weight: 1.2, clearance: 55 },
+    { kind: 'sulfur', weight: 0.5, clearance: 55 },
+    { kind: 'tree', weight: 1 },
+    { kind: 'berry', weight: 0.5 },
+    { kind: 'hemp', weight: 0.3 },
+  ],
+  badlands: [
+    { kind: 'boulder', weight: 3 },
+    { kind: 'sulfur', weight: 2, clearance: 50 },
+    { kind: 'metal', weight: 1.5, clearance: 50 },
+    { kind: 'tree', weight: 0.3 },
+    { kind: 'hemp', weight: 0.2 },
+  ],
+  marsh: [
+    { kind: 'hemp', weight: 3 },
+    { kind: 'berry', weight: 2 },
+    { kind: 'tree', weight: 1 },
+    { kind: 'boulder', weight: 0.5 },
+  ],
+  ash: [
+    { kind: 'sulfur', weight: 3, clearance: 50 },
+    { kind: 'metal', weight: 2, clearance: 50 },
+    { kind: 'boulder', weight: 2 },
+    { kind: 'tree', weight: 0.3 },
+  ],
+  autumn: [
+    { kind: 'tree', weight: 3 },
+    { kind: 'berry', weight: 3 },
+    { kind: 'hemp', weight: 2 },
+    { kind: 'boulder', weight: 1 },
+  ],
   water: [],
 };
 
-export const SCATTER_BIOMES: BiomeId[] = ['sand', 'scrub', 'forest', 'rock', 'coast'];
+export const SCATTER_BIOMES: BiomeId[] = ['sand', 'scrub', 'forest', 'rock', 'coast', 'tundra', 'badlands', 'marsh', 'ash', 'autumn'];
 
 export function buildScatterRegions(): ScatterRegion[] {
   const out: ScatterRegion[] = [];

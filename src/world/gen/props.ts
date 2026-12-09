@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32 } from '../../core/utils';
+import { BIOME_PALETTE } from './biomes';
 import type { ChunkInfo } from '../api';
 import type { CollisionWorld } from '../../core/collision';
 import type { Heightfield } from '../heightfield';
@@ -100,6 +101,16 @@ function kindFor(biome: string, roll: number): PropKind {
       return roll < 0.1 ? 'tree' : roll < 0.2 ? 'bush' : 'rock';
     case 'coast':
       return roll < 0.3 ? 'tree' : roll < 0.7 ? 'bush' : 'rock';
+    case 'tundra':
+      return roll < 0.45 ? 'tree' : roll < 0.7 ? 'rock' : 'bush';
+    case 'badlands':
+      return roll < 0.25 ? 'tree' : roll < 0.45 ? 'bush' : 'rock';
+    case 'marsh':
+      return roll < 0.2 ? 'tree' : roll < 0.8 ? 'bush' : 'rock';
+    case 'ash':
+      return roll < 0.2 ? 'tree' : roll < 0.35 ? 'bush' : 'rock';
+    case 'autumn':
+      return roll < 0.55 ? 'tree' : roll < 0.9 ? 'bush' : 'rock';
     default:
       return 'rock';
   }
@@ -152,14 +163,39 @@ export class PropScatter {
     const rng = mulberry32((Math.imul(c.cx, 374761393) + Math.imul(c.cz, 668265263) + this.seed) >>> 0);
     const out: PropInstance[] = [];
     const centerBio = this.hf.biome(c.x, c.z).id;
+    // One coarse height grid per chunk instead of a full height+slope query
+    // per candidate: 25 samples feed every prop in the chunk.
+    const N = 5;
+    const step = c.size / (N - 1);
+    const x0 = c.x - c.size / 2;
+    const z0 = c.z - c.size / 2;
+    const gh = new Float32Array(N * N);
+    for (let gz = 0; gz < N; gz++) {
+      for (let gx = 0; gx < N; gx++) gh[gz * N + gx] = this.hf.height(x0 + gx * step, z0 + gz * step);
+    }
+    const sampleH = (x: number, z: number) => {
+      const fx = Math.min(N - 1.001, Math.max(0, (x - x0) / step));
+      const fz = Math.min(N - 1.001, Math.max(0, (z - z0) / step));
+      const ix = Math.floor(fx), iz = Math.floor(fz);
+      const tx = fx - ix, tz = fz - iz;
+      const a = gh[iz * N + ix], b = gh[iz * N + ix + 1];
+      const d = gh[(iz + 1) * N + ix], e = gh[(iz + 1) * N + ix + 1];
+      return (a * (1 - tx) + b * tx) * (1 - tz) + (d * (1 - tx) + e * tx) * tz;
+    };
+    const sampleSlope = (x: number, z: number) => {
+      const hl = sampleH(x - step, z), hr = sampleH(x + step, z);
+      const hd = sampleH(x, z - step), hu = sampleH(x, z + step);
+      const nx = hl - hr, nz = hd - hu, ny = 2 * step;
+      return 1 - ny / Math.hypot(nx, ny, nz);
+    };
     // Denser forests and rock fields, thinner dunes and beaches.
     const count = centerBio === 'forest' ? 26 : centerBio === 'rock' ? 22 : centerBio === 'scrub' ? 20 : 15;
     for (let i = 0; i < count; i++) {
       const x = c.x + (rng() - 0.5) * c.size;
       const z = c.z + (rng() - 0.5) * c.size;
-      const h = this.hf.height(x, z);
+      const h = sampleH(x, z);
       if (h < 0.8) continue;
-      const slope = this.hf.slope(x, z);
+      const slope = sampleSlope(x, z);
       if (slope > 0.5) continue;
       const bio = this.hf.biome(x, z, h, slope);
       if (bio.id === 'water') continue;
@@ -170,20 +206,14 @@ export class PropScatter {
           : kind === 'rock'
             ? 0.35 + Math.pow(rng(), 2) * 2.2
             : 0.5 + rng() * 0.9;
-      // Per-biome tint and shape: green pines in forests, bleached dead wood
-      // on the dunes, warm stone on the highlands and tall crags in rock fields.
+      // Per-biome tint and shape from the one palette block (style map).
+      const look = BIOME_PALETTE[bio.id] ?? BIOME_PALETTE.scrub;
       let sy = 1;
-      let tint: [number, number, number] = [1, 1, 1];
-      if (kind === 'tree') {
-        if (bio.id === 'forest') tint = [0.78, 1.08, 0.7];
-        else if (bio.id === 'coast' || bio.id === 'sand') tint = [1.12, 0.94, 0.6];
-        else tint = [0.92, 1.02, 0.76];
-      } else if (kind === 'rock') {
-        tint = bio.id === 'rock' ? [1.05, 0.98, 0.9] : [1, 0.97, 0.92];
-        if (bio.id === 'rock') sy = 1.35 + rng() * 1.3;
-      } else {
-        tint = bio.id === 'coast' || bio.id === 'sand' ? [1.12, 1.02, 0.62] : [0.86, 1.06, 0.72];
-      }
+      const tint: [number, number, number] =
+        kind === 'tree' ? look.tree : kind === 'rock' ? look.rock : look.bush;
+      if (kind === 'rock' && (bio.id === 'rock' || bio.id === 'badlands' || bio.id === 'ash')) sy = 1.35 + rng() * 1.3;
+      else if (kind === 'tree' && bio.id === 'tundra') sy = 1.3 + rng() * 0.5;
+      else if (kind === 'bush' && bio.id === 'marsh') sy = 1.4;
       out.push({ kind, x, y: h, z, rot: rng() * Math.PI * 2, scale, sy, tint });
     }
     return out;

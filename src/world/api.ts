@@ -37,7 +37,19 @@ export const DEFAULT_WORLD_CONFIG: WorldConfig = {
   waterLevel: WATER_LEVEL,
 };
 
-export type BiomeId = 'sand' | 'scrub' | 'forest' | 'rock' | 'coast' | 'water';
+export type BiomeId =
+  | 'sand'
+  | 'scrub'
+  | 'forest'
+  | 'rock'
+  | 'coast'
+  | 'water'
+  // Sprint 4 world biomes (additive).
+  | 'tundra'
+  | 'badlands'
+  | 'marsh'
+  | 'ash'
+  | 'autumn';
 
 export interface BiomeSample {
   id: BiomeId;
