@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Heightfield } from './heightfield';
+import { Heightfield, LOCATIONS } from './heightfield';
 import { MONUMENTS } from './monuments';
 
 export type CaptureOwner = 'player' | 'enemy';
@@ -39,9 +39,9 @@ export function conquestFlags(): CaptureDef[] {
 
 /** Kept for the old call sites while the rebuild lands. */
 export const NIGHT_RAID_FLAGS: CaptureDef[] = [
-  { id: 'A', label: 'CHECKPOINT', x: 68, z: -8, radius: 18 },
-  { id: 'B', label: 'OUTPOST KILO', x: 0, z: -60, radius: 22 },
-  { id: 'C', label: 'VILLAGE DEPOT', x: 160, z: -48, radius: 18 },
+  { id: 'A', label: 'CHECKPOINT', x: LOCATIONS.checkpoint.x, z: LOCATIONS.checkpoint.z, radius: 18 },
+  { id: 'B', label: 'OUTPOST KILO', x: LOCATIONS.compound.x, z: LOCATIONS.compound.z, radius: 22 },
+  { id: 'C', label: 'VILLAGE DEPOT', x: LOCATIONS.village.x, z: LOCATIONS.village.z, radius: 18 },
 ];
 
 /**

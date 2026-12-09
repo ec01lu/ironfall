@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CollisionWorld } from '../core/collision';
 import { ItemId } from '../items/items';
 import { clamp01, mulberry32 } from '../core/utils';
-import { distanceToPolyline, Heightfield, LOCATIONS, ROAD } from '../world/heightfield';
+import { distanceToPolyline, Heightfield, LOCATIONS, PLAY_RADIUS, ROAD } from '../world/heightfield';
+import { WATER_LEVEL } from './gen/config';
 
 export type NodeType = 'tree' | 'boulder' | 'metal' | 'sulfur' | 'hemp' | 'berry';
 
@@ -195,16 +196,16 @@ export class ResourceField {
   }
 
   private buildInstances() {
-    this.makeInst('tree', makeTree(), 80);
-    this.makeInst('boulder', makeBoulder(), 46);
-    this.makeInst('metal', makeBoulder('metal'), 20);
-    this.makeInst('sulfur', makeBoulder('sulfur'), 18);
-    this.makeInst('hemp', makeHemp(), 30, false);
-    this.makeInst('berry', makeBerry(), 22, false);
+    this.makeInst('tree', makeTree(), 260);
+    this.makeInst('boulder', makeBoulder(), 170);
+    this.makeInst('metal', makeBoulder('metal'), 60);
+    this.makeInst('sulfur', makeBoulder('sulfur'), 54);
+    this.makeInst('hemp', makeHemp(), 100, false);
+    this.makeInst('berry', makeBerry(), 80, false);
     const stump = new THREE.InstancedMesh(
       makeStump(),
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
-      80
+      260
     );
     stump.castShadow = true;
     stump.frustumCulled = false;
@@ -302,71 +303,54 @@ export class ResourceField {
   private populate() {
     const rng = mulberry32(991133);
     const avoid = (x: number, z: number) => {
-      if (distanceToPolyline(x, z, ROAD) < 6) return true;
+      if (distanceToPolyline(x, z, ROAD) < 7) return true;
       for (const loc of [LOCATIONS.spawn, LOCATIONS.checkpoint, LOCATIONS.compound, LOCATIONS.ridge, LOCATIONS.village]) {
-        if (Math.hypot(x - loc.x, z - loc.z) < 30) return true;
+        if (Math.hypot(x - loc.x, z - loc.z) < 34) return true;
       }
+      if (this.hf.height(x, z) < WATER_LEVEL + 1.2) return true;
       return false;
     };
+    // Seeded spot anywhere on the island, with an optional biome preference.
+    const spot = (minR: number, maxR: number, want?: (x: number, z: number) => boolean): { x: number; z: number } | null => {
+      for (let tries = 0; tries < 60; tries++) {
+        const a = rng() * Math.PI * 2;
+        const r = minR + Math.pow(rng(), 0.75) * (maxR - minR);
+        const x = Math.cos(a) * r;
+        const z = Math.sin(a) * r;
+        if (avoid(x, z)) continue;
+        if (want && !want(x, z)) continue;
+        return { x, z };
+      }
+      return null;
+    };
+    const half = PLAY_RADIUS - 120;
+    const grass = (x: number, z: number) => this.hf.biome(x, z).grass;
+    const rocky = (x: number, z: number) => this.hf.slope(x, z) > 0.16;
 
-    // Trees: clusters in the valley and along the wash.
+    // Trees cluster where the ground is green; boulders anywhere rocky.
+    for (let i = 0; i < 240; i++) {
+      const p = spot(70, half, (x, z) => grass(x, z) > 0.22);
+      if (p) this.addNode('tree', p.x, p.z, 0.8 + rng() * 0.65);
+    }
+    for (let i = 0; i < 150; i++) {
+      const p = spot(50, half, rocky);
+      if (p) this.addNode('boulder', p.x, p.z, 0.65 + rng() * 1.1);
+    }
+    for (let i = 0; i < 52; i++) {
+      const p = spot(120, half, rocky);
+      if (p) this.addNode('metal', p.x, p.z, 0.8 + rng() * 0.6);
+    }
+    for (let i = 0; i < 46; i++) {
+      const p = spot(140, half, rocky);
+      if (p) this.addNode('sulfur', p.x, p.z, 0.8 + rng() * 0.55);
+    }
+    for (let i = 0; i < 88; i++) {
+      const p = spot(60, half, (x, z) => grass(x, z) > 0.15);
+      if (p) this.addNode('hemp', p.x, p.z, 0.9 + rng() * 0.5);
+    }
     for (let i = 0; i < 68; i++) {
-      let x = 0, z = 0, tries = 0;
-      do {
-        const a = rng() * Math.PI * 2;
-        const r = 30 + Math.pow(rng(), 0.7) * 400;
-        x = LOCATIONS.compound.x + Math.cos(a) * r;
-        z = LOCATIONS.compound.z + Math.sin(a) * r;
-        tries++;
-      } while ((avoid(x, z) || Math.hypot(x, z) > 460) && tries < 40);
-      this.addNode('tree', x, z, 0.8 + rng() * 0.65);
-    }
-    for (let i = 0; i < 40; i++) {
-      let x = 0, z = 0, tries = 0;
-      do {
-        const a = rng() * Math.PI * 2;
-        const r = 25 + Math.pow(rng(), 0.65) * 400;
-        x = LOCATIONS.compound.x + Math.cos(a) * r;
-        z = LOCATIONS.compound.z + Math.sin(a) * r;
-        tries++;
-      } while ((avoid(x, z) || Math.hypot(x, z) > 460) && tries < 40);
-      this.addNode('boulder', x, z, 0.65 + rng() * 1.1);
-    }
-    for (let i = 0; i < 16; i++) {
-      const a = rng() * Math.PI * 2;
-      const r = 60 + rng() * 340;
-      const x = LOCATIONS.compound.x + Math.cos(a) * r;
-      const z = LOCATIONS.compound.z + Math.sin(a) * r;
-      this.addNode('metal', x, z, 0.8 + rng() * 0.6);
-    }
-    for (let i = 0; i < 14; i++) {
-      const a = rng() * Math.PI * 2;
-      const r = 80 + rng() * 330;
-      const x = LOCATIONS.compound.x + Math.cos(a) * r;
-      const z = LOCATIONS.compound.z + Math.sin(a) * r;
-      this.addNode('sulfur', x, z, 0.8 + rng() * 0.55);
-    }
-    for (let i = 0; i < 26; i++) {
-      let x = 0, z = 0, tries = 0;
-      do {
-        const a = rng() * Math.PI * 2;
-        const r = 20 + Math.pow(rng(), 0.7) * 390;
-        x = LOCATIONS.compound.x + Math.cos(a) * r;
-        z = LOCATIONS.compound.z + Math.sin(a) * r;
-        tries++;
-      } while ((avoid(x, z) || Math.hypot(x, z) > 455) && tries < 30);
-      this.addNode('hemp', x, z, 0.9 + rng() * 0.5);
-    }
-    for (let i = 0; i < 18; i++) {
-      let x = 0, z = 0, tries = 0;
-      do {
-        const a = rng() * Math.PI * 2;
-        const r = 20 + Math.pow(rng(), 0.7) * 360;
-        x = LOCATIONS.compound.x + Math.cos(a) * r;
-        z = LOCATIONS.compound.z + Math.sin(a) * r;
-        tries++;
-      } while ((avoid(x, z) || Math.hypot(x, z) > 440) && tries < 30);
-      this.addNode('berry', x, z, 0.9 + rng() * 0.45);
+      const p = spot(60, half, (x, z) => grass(x, z) > 0.1);
+      if (p) this.addNode('berry', p.x, p.z, 0.9 + rng() * 0.45);
     }
     // Some guaranteed resources near the FOB so the loop starts immediately.
     const fx = LOCATIONS.spawn.x, fz = LOCATIONS.spawn.z;
