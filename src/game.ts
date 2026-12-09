@@ -2327,6 +2327,15 @@ export class Game {
     this.spawnEnemyAt(LOCATIONS.compound.x - 30, LOCATIONS.compound.z - 20, 'grunt');
     this.spawnEnemyAt(LOCATIONS.village.x + 10, LOCATIONS.village.z + 6, 'grunt');
     this.spawnEnemyAt(LOCATIONS.ridge.x - 8, LOCATIONS.ridge.z - 10, 'grunt', undefined, false);
+    // Every Conquest flag keeps a garrison so no point falls unopposed. A
+    // flag that already has two hostiles in its ring is left as it is.
+    for (const def of conquestFlags()) {
+      const inside = this.enemies.filter((e) => Math.hypot(e.pos.x - def.x, e.pos.z - def.z) <= def.radius).length;
+      for (let i = inside; i < 2; i++) {
+        const a = (i / 2) * Math.PI * 2 + 0.7;
+        this.spawnEnemyAt(def.x + Math.cos(a) * def.radius * 0.45, def.z + Math.sin(a) * def.radius * 0.45, 'grunt');
+      }
+    }
     for (const e of this.enemies) e.dormant = true;
     if (loaded && this.cellInstalled) {
       // Outpost already raided: the monument manager restores it as cleared.
@@ -2599,6 +2608,8 @@ export class Game {
           }
         }
       }
+      // A column sent to retake a lost flag cannot be asleep on the job.
+      if (urgent) e.dormant = false;
       e.setObjective(target.def.x, target.def.z, target.def.radius, urgent);
     }
   }

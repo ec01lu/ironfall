@@ -242,8 +242,11 @@ export class MonumentManager<E = unknown> {
       const d = Math.hypot(playerPos.x - m.x, playerPos.z - m.z);
       const vis = this.visuals.get(m.id);
       if (vis) vis.group.visible = d <= VIEW_RADIUS;
-      if (d <= ACTIVATE_RADIUS && !m.active) this.activate(m);
-      else if (d > SLEEP_RADIUS && m.active && !this.hooks.shouldHold?.(m)) this.sleep(m);
+      // An activity in progress keeps its monument live even when the player
+      // is elsewhere on the island: its flags still need their garrison.
+      const held = this.hooks.shouldHold?.(m) === true;
+      if ((d <= ACTIVATE_RADIUS || held) && !m.active) this.activate(m);
+      else if (d > SLEEP_RADIUS && m.active && !held) this.sleep(m);
       if (d <= m.radius && !this.inside.has(m.id)) {
         this.inside.add(m.id);
         m.discovered = true;
