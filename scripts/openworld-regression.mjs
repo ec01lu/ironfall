@@ -36,28 +36,24 @@ page.on('response', (r) => {
 await page.goto(URL, { waitUntil: 'networkidle' });
 await page.waitForFunction(() => window.game && window.game.state !== 'loading', null, { timeout: 90000 });
 
-// 1. Deployment is a briefing: no operation cards to pick, no loadout picks.
-const deploy = await page.evaluate(() => {
-  document.getElementById('btn-deploy').click();
-  const d = document.getElementById('deploy');
-  return {
-    open: !d.classList.contains('hidden'),
-    opButtons: d.querySelectorAll('#deploy-ops .op-card[data-op]').length,
-    weaponButtons: d.querySelectorAll('#deploy-primary .weapon-card[data-weapon], #deploy-secondary .weapon-card[data-weapon]').length,
-    ops: [...d.querySelectorAll('#deploy-ops .op-name')].map((e) => e.textContent),
-    head: d.querySelector('h2')?.textContent,
-  };
-});
-assert('deployment opens', deploy.open, deploy);
-assert('no operation picker', deploy.opButtons === 0, deploy);
-assert('no loadout picker', deploy.weaponButtons === 0, deploy);
-assert('the monument board lists five monuments', deploy.ops.length === 5, deploy.ops);
+// 1. No deployment screen, no operation picker, no loadout picker: the
+//    menu has one entry straight into the world.
+const menu = await page.evaluate(() => ({
+  deployScreen: !!document.getElementById('deploy'),
+  operationPicker: !!document.getElementById('deploy-ops'),
+  loadoutPicker: !!document.getElementById('deploy-primary') || !!document.getElementById('deploy-secondary'),
+  newButton: document.getElementById('btn-new')?.textContent ?? '',
+}));
+assert('no deployment screen', !menu.deployScreen, menu);
+assert('no operation picker', !menu.operationPicker, menu);
+assert('no loadout picker', !menu.loadoutPicker, menu);
+assert('the menu enters the world directly', /ENTER THE WORLD/.test(menu.newButton), menu);
 
 // 2. Fresh spawn kit.
 await page.evaluate(() => {
   window.game.debug.fast();
-  // The real deployment button, not the debug shortcut.
-  document.getElementById('btn-start').click();
+  // The real menu button, not the debug shortcut.
+  document.getElementById('btn-new').click();
 });
 await page.waitForTimeout(2500);
 const fresh = await page.evaluate(() => {
@@ -75,7 +71,7 @@ const fresh = await page.evaluate(() => {
 assert('one open-world session starts', fresh.state === 'playing', fresh.state);
 assert('starts with the .44 revolver', fresh.weapon === 'revolver', fresh.weapon);
 assert('owns only the revolver', JSON.stringify(fresh.owned) === JSON.stringify(['revolver']), fresh.owned);
-assert('quick bar is rock + revolver', JSON.stringify(fresh.hotbar) === JSON.stringify([{ kind: 'melee', id: 'rock' }, { kind: 'weapon', id: 'revolver' }]), fresh.hotbar);
+assert('quick bar is bare hands + revolver', JSON.stringify(fresh.hotbar) === JSON.stringify([{ kind: 'melee', id: 'bare' }, { kind: 'weapon', id: 'revolver' }]), fresh.hotbar);
 assert('starts with 6 loaded and 18 reserve', fresh.mag === 6 && fresh.reserve === 18, fresh);
 
 // 3. Four activities, all idle, in the same valley.

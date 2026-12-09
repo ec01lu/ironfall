@@ -1,7 +1,8 @@
 import { ACTIVITIES, ActivityId, ActivityStates, MONUMENTS, MonumentDef, activityById } from '../world/monuments';
-import { PLAY_RADIUS, ROAD } from '../world/heightfield';
-
 export interface WorldMapData {
+  /** Half extent of the world in metres; the map scales to it. */
+  extent: number;
+  roads: [number, number][][];
   player: { x: number; z: number; yaw: number };
   enemies: { x: number; z: number }[];
   activities: ActivityStates;
@@ -73,7 +74,7 @@ export class WorldMap {
 
     const cx = w / 2;
     const cy = h / 2;
-    const span = PLAY_RADIUS + 25;
+    const span = data.extent + 25;
     const scale = Math.min(w, h) / (span * 2);
     const sx = (x: number) => cx + x * scale;
     const sy = (z: number) => cy + z * scale;
@@ -89,21 +90,22 @@ export class WorldMap {
     // Grid.
     ctx.strokeStyle = 'rgba(160,190,160,0.07)';
     ctx.lineWidth = 1;
-    for (let g = -400; g <= 400; g += 100) {
+    const grid = data.extent;
+    for (let g = -grid; g <= grid; g += 100) {
       ctx.beginPath();
-      ctx.moveTo(sx(g), sy(-430));
-      ctx.lineTo(sx(g), sy(430));
+      ctx.moveTo(sx(g), sy(-grid));
+      ctx.lineTo(sx(g), sy(grid));
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(sx(-430), sy(g));
-      ctx.lineTo(sx(430), sy(g));
+      ctx.moveTo(sx(-grid), sy(g));
+      ctx.lineTo(sx(grid), sy(g));
       ctx.stroke();
     }
 
     // Range rings and the playable boundary.
     ctx.setLineDash([4, 8]);
     ctx.strokeStyle = 'rgba(224,162,74,0.10)';
-    for (const r of [100, 200, 300, 400]) {
+    for (let r = 100; r < data.extent; r += 100) {
       ctx.beginPath();
       ctx.arc(cx, cy, r * scale, 0, Math.PI * 2);
       ctx.stroke();
@@ -112,16 +114,17 @@ export class WorldMap {
     ctx.strokeStyle = 'rgba(224,162,74,0.28)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(cx, cy, PLAY_RADIUS * scale, 0, Math.PI * 2);
+    ctx.arc(cx, cy, data.extent * scale, 0, Math.PI * 2);
     ctx.stroke();
 
-    // The dirt track through the valley.
-    if (ROAD.length > 1) {
+    // Dirt tracks and roads across the world.
+    for (const road of data.roads) {
+      if (road.length < 2) continue;
       ctx.strokeStyle = 'rgba(190,170,130,0.32)';
       ctx.lineWidth = Math.max(1.5, 5 * scale);
       ctx.beginPath();
-      ctx.moveTo(sx(ROAD[0][0]), sy(ROAD[0][1]));
-      for (const [x, z] of ROAD) ctx.lineTo(sx(x), sy(z));
+      ctx.moveTo(sx(road[0][0]), sy(road[0][1]));
+      for (const [x, z] of road) ctx.lineTo(sx(x), sy(z));
       ctx.stroke();
     }
 

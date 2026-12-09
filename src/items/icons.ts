@@ -26,6 +26,14 @@ const ICONS: Record<ItemId, string> = {
   pickaxe: S('<path d="M12 21V9" stroke-width="2"/><path d="M3 5c5 4 12 4 18-1-3 7-10 9-18 6" fill="currentColor" fill-opacity=".3"/>'),
 };
 
+/** Melee glyphs, keyed by MeleeId: bare hands plus the tools. */
+export const MELEE_ICONS: Record<string, string> = {
+  bare: S('<path d="M7 21v-5l-2-3a2 2 0 0 1 3-2l2 2V4a2 2 0 1 1 4 0v5l1-1a2 2 0 0 1 3 2v2l1-1a2 2 0 0 1 3 2v3a6 6 0 0 1-6 6Z" fill="currentColor" fill-opacity=".2"/>'),
+  rock: ICONS.stone,
+  hatchet: ICONS.hatchet,
+  pickaxe: ICONS.pickaxe,
+};
+
 export const WEAPON_ICON = {
   sniper: S('<path d="M2 12h13l2-2h5v3h-4l-2 2h-4l-1 4h-3l-1-4H2Z" fill="currentColor" fill-opacity=".25"/><path d="M9 10V8h5v2M7 12h2"/><circle cx="16.5" cy="9.5" r="1.3"/>'),
   rifle: S('<path d="M2 10h14l4 1v3h-5l-1 4h-4l-1-4H2Z" fill="currentColor" fill-opacity=".28"/><path d="M7 10V7h6v3M16 11h5"/><path d="M10 14v3"/>'),

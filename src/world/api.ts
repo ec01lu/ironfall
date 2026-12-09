@@ -142,6 +142,11 @@ export interface WorldApi {
   /** Scatter regions for resource kinds, derived from the world's biomes. */
   scatterRegions(): ScatterRegion[];
 
+  /** Where a fresh run starts. */
+  spawn(): { x: number; z: number };
+  /** Dirt tracks and roads, as polylines, for the map and for props. */
+  roads(): [number, number][][];
+
   /** Subscribe a chunk consumer; returns an unsubscribe function. */
   registerChunkConsumer(consumer: ChunkConsumer): () => void;
   /** Chunks currently resident, nearest first. */
@@ -248,6 +253,14 @@ class ValleyWorldApi implements WorldApi {
       }
     }
     return out;
+  }
+
+  spawn() {
+    return { x: 24, z: 30 };
+  }
+
+  roads(): [number, number][][] {
+    return [[[28, 38], [27, 24], [30, 10], [36, -4], [34, -18], [24, -28], [12, -33], [0, -34]]];
   }
 
   registerChunkConsumer(consumer: ChunkConsumer) {
