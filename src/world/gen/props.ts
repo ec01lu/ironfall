@@ -1,0 +1,249 @@
+/**
+ * Streamed low-poly props: trees, rocks and scrub, generated per chunk from a
+ * seeded RNG so the world looks the same every time, and pooled into three
+ * InstancedMeshes so a forest of hundreds of props stays three draw calls.
+ */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mulberry32 } from '../../core/utils';
+import type { ChunkInfo } from '../api';
+import type { CollisionWorld } from '../../core/collision';
+import type { Heightfield } from '../heightfield';
+
+export type PropKind = 'tree' | 'rock' | 'bush';
+
+export interface PropInstance {
+  kind: PropKind;
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  scale: number;
+  tint: number;
+}
+
+/** Only chunks this near the player carry props. */
+export const PROP_RING = 3;
+const CANDIDATES = 18;
+const CAPACITY: Record<PropKind, number> = { tree: 2400, rock: 1800, bush: 2400 };
+
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _s = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const _c = new THREE.Color();
+
+function paint(g: THREE.BufferGeometry, r: number, gr: number, b: number) {
+  const n = g.attributes.position.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    arr[i * 3] = r;
+    arr[i * 3 + 1] = gr;
+    arr[i * 3 + 2] = b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return g;
+}
+
+function treeGeometry() {
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.09, 0.17, 1.6, 5);
+  trunk.translate(0, 0.8, 0);
+  parts.push(paint(trunk, 0.26, 0.18, 0.11));
+  const c1 = new THREE.ConeGeometry(1.05, 2.2, 6);
+  c1.translate(0, 2.2, 0);
+  parts.push(paint(c1, 0.16, 0.31, 0.13));
+  const c2 = new THREE.ConeGeometry(0.72, 1.7, 6);
+  c2.translate(0, 3.4, 0);
+  parts.push(paint(c2, 0.2, 0.37, 0.15));
+  const g = mergeGeometries(parts, false)!;
+  for (const p of parts) p.dispose();
+  g.computeVertexNormals();
+  return g;
+}
+
+function rockGeometry(rng: () => number) {
+  const g = new THREE.IcosahedronGeometry(1, 0);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const d = 0.7 + rng() * 0.5;
+    p.setXYZ(i, p.getX(i) * d, p.getY(i) * d * 0.7, p.getZ(i) * d);
+  }
+  g.computeVertexNormals();
+  paint(g, 0.42, 0.39, 0.34);
+  return g;
+}
+
+function bushGeometry(rng: () => number) {
+  const g = new THREE.IcosahedronGeometry(1, 0);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const d = 0.7 + rng() * 0.5;
+    p.setXYZ(i, p.getX(i) * d, p.getY(i) * d * 0.55, p.getZ(i) * d);
+  }
+  g.computeVertexNormals();
+  paint(g, 0.23, 0.3, 0.14);
+  return g;
+}
+
+function kindFor(biome: string, roll: number): PropKind {
+  switch (biome) {
+    case 'forest':
+      return roll < 0.6 ? 'tree' : roll < 0.9 ? 'bush' : 'rock';
+    case 'scrub':
+      return roll < 0.22 ? 'tree' : roll < 0.75 ? 'bush' : 'rock';
+    case 'sand':
+      return roll < 0.15 ? 'tree' : roll < 0.45 ? 'bush' : 'rock';
+    case 'rock':
+      return roll < 0.1 ? 'tree' : roll < 0.2 ? 'bush' : 'rock';
+    case 'coast':
+      return roll < 0.3 ? 'tree' : roll < 0.7 ? 'bush' : 'rock';
+    default:
+      return 'rock';
+  }
+}
+
+export class PropScatter {
+  readonly group = new THREE.Group();
+  private meshes: Record<PropKind, THREE.InstancedMesh>;
+  private perChunk = new Map<string, PropInstance[]>();
+  private collided = new Set<string>();
+  private seed: number;
+
+  constructor(private hf: Heightfield, private collision: CollisionWorld, seed: number) {
+    this.seed = seed;
+    const rng = mulberry32(seed ^ 0x7f4a7c15);
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true });
+    const geos: Record<PropKind, THREE.BufferGeometry> = {
+      tree: treeGeometry(),
+      rock: rockGeometry(rng),
+      bush: bushGeometry(rng),
+    };
+    const make = (kind: PropKind) => {
+      const m = new THREE.InstancedMesh(geos[kind], mat, CAPACITY[kind]);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.castShadow = kind !== 'bush';
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      m.count = 0;
+      m.name = `props-${kind}`;
+      // Per-instance tint keeps the low-poly shapes from looking cloned.
+      const colors = new Float32Array(CAPACITY[kind] * 3);
+      for (let i = 0; i < CAPACITY[kind]; i++) {
+        const t = 0.82 + ((i * 37) % 100) / 100 * 0.36;
+        colors[i * 3] = t;
+        colors[i * 3 + 1] = t;
+        colors[i * 3 + 2] = t;
+      }
+      m.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
+      this.group.add(m);
+      return m;
+    };
+    this.meshes = { tree: make('tree'), rock: make('rock'), bush: make('bush') };
+  }
+
+  private key(c: ChunkInfo) {
+    return `${c.cx},${c.cz}`;
+  }
+
+  private generate(c: ChunkInfo): PropInstance[] {
+    const rng = mulberry32((Math.imul(c.cx, 374761393) + Math.imul(c.cz, 668265263) + this.seed) >>> 0);
+    const out: PropInstance[] = [];
+    const half = c.size / 2;
+    for (let i = 0; i < CANDIDATES; i++) {
+      const x = c.x + (rng() - 0.5) * c.size;
+      const z = c.z + (rng() - 0.5) * c.size;
+      const h = this.hf.height(x, z);
+      if (h < 1.2) continue;
+      const slope = this.hf.slope(x, z);
+      if (slope > 0.5) continue;
+      const bio = this.hf.biome(x, z, h, slope);
+      if (bio.id === 'water') continue;
+      const kind = kindFor(bio.id, rng());
+      const scale =
+        kind === 'tree'
+          ? 0.7 + rng() * 0.9
+          : kind === 'rock'
+            ? 0.35 + Math.pow(rng(), 2) * 2.2
+            : 0.5 + rng() * 0.9;
+      out.push({ kind, x, y: h, z, rot: rng() * Math.PI * 2, scale, tint: rng() });
+    }
+    return out;
+  }
+
+  /** A chunk streamed in: remember it so the pool can fill it when near. */
+  chunkLoaded(_c: ChunkInfo) {
+    // Prop generation happens in rebuild(), where the current centre is known.
+  }
+
+  chunkUnloaded(c: ChunkInfo) {
+    this.perChunk.delete(this.key(c));
+  }
+
+  private centerCX = 0;
+  private centerCZ = 0;
+
+  /** Call before a streaming update so prop chunks are filtered by distance. */
+  setCenter(centerX: number, centerZ: number, chunkSize = 128) {
+    this.centerCX = Math.floor(centerX / chunkSize);
+    this.centerCZ = Math.floor(centerZ / chunkSize);
+  }
+
+  /** Refill the instanced pools from the resident chunks near the centre. */
+  rebuild(centerX: number, centerZ: number, resident: ChunkInfo[] = []) {
+    this.setCenter(centerX, centerZ);
+    const near = new Set<string>();
+    for (const c of resident) {
+      const ring = Math.max(Math.abs(c.cx - this.centerCX), Math.abs(c.cz - this.centerCZ));
+      if (ring > PROP_RING) continue;
+      const k = this.key(c);
+      near.add(k);
+      if (!this.perChunk.has(k)) {
+        const props = this.generate(c);
+        this.perChunk.set(k, props);
+        this.addColliders(k, props);
+      }
+    }
+    // Drop pools for chunks that fell out of the near ring.
+    for (const k of [...this.perChunk.keys()]) if (!near.has(k)) this.perChunk.delete(k);
+    const counts: Record<PropKind, number> = { tree: 0, rock: 0, bush: 0 };
+    for (const props of this.perChunk.values()) {
+      for (const p of props) {
+        const mesh = this.meshes[p.kind];
+        const i = counts[p.kind];
+        if (i >= CAPACITY[p.kind]) continue;
+        _p.set(p.x, p.y, p.z);
+        _q.setFromEuler(_e.set(0, p.rot, 0));
+        _s.set(p.scale, p.scale, p.scale);
+        _m.compose(_p, _q, _s);
+        mesh.setMatrixAt(i, _m);
+        _c.setRGB(0.85 + p.tint * 0.3, 0.85 + p.tint * 0.3, 0.85 + p.tint * 0.3);
+        mesh.setColorAt(i, _c);
+        counts[p.kind] = i + 1;
+      }
+    }
+    for (const kind of ['tree', 'rock', 'bush'] as PropKind[]) {
+      const m = this.meshes[kind];
+      m.count = counts[kind];
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.computeBoundingSphere();
+    }
+  }
+
+  private addColliders(key: string, props: PropInstance[]) {
+    if (this.collided.has(key)) return;
+    this.collided.add(key);
+    for (const p of props) {
+      if (p.kind === 'bush') continue;
+      const y = this.hf.height(p.x, p.z);
+      if (p.kind === 'tree') this.collision.addCyl(p.x, p.z, 0.24 * p.scale, y, y + 3.6 * p.scale, 'wood', 'tree');
+      else this.collision.addCyl(p.x, p.z, 0.7 * p.scale, y - 0.3, y + 0.6 * p.scale, 'stone', 'rock');
+    }
+  }
+
+  get instanceCount() {
+    return this.meshes.tree.count + this.meshes.rock.count + this.meshes.bush.count;
+  }
+}
