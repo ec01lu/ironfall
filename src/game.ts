@@ -2267,7 +2267,9 @@ export class Game {
       spawnEnemy: (x, z, type) => this.spawnEnemyAt(x, z, type, undefined, false),
       despawnEnemy: (e) => {
         if (!e.removed) e.dispose(this.scene);
-        this.enemies = this.enemies.filter((k) => k !== e);
+        // Compact in place: the frame loop keeps a reference to this array.
+        const at = this.enemies.indexOf(e);
+        if (at >= 0) this.enemies.splice(at, 1);
       },
       isEnemyDead: (e) => e.dead,
       shouldHold: (m) => !!m.def.activity && this.activities[m.def.activity] === 'active',
@@ -2340,8 +2342,12 @@ export class Game {
     if (loaded && this.cellInstalled) {
       // Outpost already raided: the monument manager restores it as cleared.
       const cx = LOCATIONS.compound.x, cz = LOCATIONS.compound.z;
-      for (const e of this.enemies) if (Math.hypot(e.pos.x - cx, e.pos.z - cz) < 45) e.dispose(this.scene);
-      this.enemies = this.enemies.filter((e) => Math.hypot(e.pos.x - cx, e.pos.z - cz) >= 45);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - cx, e.pos.z - cz) >= 45) continue;
+        e.dispose(this.scene);
+        this.enemies.splice(i, 1);
+      }
     }
   }
 
