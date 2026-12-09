@@ -19,7 +19,9 @@ export interface PropInstance {
   z: number;
   rot: number;
   scale: number;
-  tint: number;
+  /** Extra vertical stretch (tall crags, slim pines). */
+  sy: number;
+  tint: [number, number, number];
 }
 
 /** Only chunks this near the player carry props. */
@@ -168,7 +170,21 @@ export class PropScatter {
           : kind === 'rock'
             ? 0.35 + Math.pow(rng(), 2) * 2.2
             : 0.5 + rng() * 0.9;
-      out.push({ kind, x, y: h, z, rot: rng() * Math.PI * 2, scale, tint: rng() });
+      // Per-biome tint and shape: green pines in forests, bleached dead wood
+      // on the dunes, warm stone on the highlands and tall crags in rock fields.
+      let sy = 1;
+      let tint: [number, number, number] = [1, 1, 1];
+      if (kind === 'tree') {
+        if (bio.id === 'forest') tint = [0.78, 1.08, 0.7];
+        else if (bio.id === 'coast' || bio.id === 'sand') tint = [1.12, 0.94, 0.6];
+        else tint = [0.92, 1.02, 0.76];
+      } else if (kind === 'rock') {
+        tint = bio.id === 'rock' ? [1.05, 0.98, 0.9] : [1, 0.97, 0.92];
+        if (bio.id === 'rock') sy = 1.35 + rng() * 1.3;
+      } else {
+        tint = bio.id === 'coast' || bio.id === 'sand' ? [1.12, 1.02, 0.62] : [0.86, 1.06, 0.72];
+      }
+      out.push({ kind, x, y: h, z, rot: rng() * Math.PI * 2, scale, sy, tint });
     }
     return out;
   }
@@ -216,10 +232,10 @@ export class PropScatter {
         if (i >= CAPACITY[p.kind]) continue;
         _p.set(p.x, p.y, p.z);
         _q.setFromEuler(_e.set(0, p.rot, 0));
-        _s.set(p.scale, p.scale, p.scale);
+        _s.set(p.scale, p.scale * p.sy, p.scale);
         _m.compose(_p, _q, _s);
         mesh.setMatrixAt(i, _m);
-        _c.setRGB(0.85 + p.tint * 0.3, 0.85 + p.tint * 0.3, 0.85 + p.tint * 0.3);
+        _c.setRGB(p.tint[0], p.tint[1], p.tint[2]);
         mesh.setColorAt(i, _c);
         counts[p.kind] = i + 1;
       }
@@ -239,8 +255,8 @@ export class PropScatter {
     for (const p of props) {
       if (p.kind === 'bush') continue;
       const y = this.hf.height(p.x, p.z);
-      if (p.kind === 'tree') this.collision.addCyl(p.x, p.z, 0.24 * p.scale, y, y + 3.6 * p.scale, 'wood', 'tree');
-      else this.collision.addCyl(p.x, p.z, 0.7 * p.scale, y - 0.3, y + 0.6 * p.scale, 'stone', 'rock');
+      if (p.kind === 'tree') this.collision.addCyl(p.x, p.z, 0.24 * p.scale, y, y + 3.6 * p.scale * p.sy, 'wood', 'tree');
+      else this.collision.addCyl(p.x, p.z, 0.7 * p.scale, y - 0.3, y + 0.6 * p.scale * p.sy, 'stone', 'rock');
     }
   }
 

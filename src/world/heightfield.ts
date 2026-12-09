@@ -108,12 +108,20 @@ export class Heightfield {
     const coast = this.n2.fbm(x * 0.0011 + 3.2, z * 0.0011 - 7.1, 3);
     const coast2 = this.n3.fbm(x * 0.0042 - 2.4, z * 0.0042 + 5.6, 2);
     const islandR = ISLAND_RADIUS + coast * 300 + coast2 * 70;
-    const inland = 1 - smoothstep5(islandR - 420, islandR + 160, d);
 
     // Region fields: highlands, wet lowlands.
     const region = this.n4.fbm(x * 0.00062 - 5.3, z * 0.00062 + 2.7, 3);
     const highland = smoothstep5(0, 0.5, region);
     const wet = smoothstep5(-0.15, 0.4, this.n1.fbm(x * 0.0009 + 9.3, z * 0.0009 - 4.1, 3));
+
+    // Some coasts are long beaches, others are sheer rock walls dropping
+    // straight into the sea. The cliff mask narrows the shore transition.
+    const cliffy =
+      smoothstep5(0.12, 0.55, this.n3.fbm(x * 0.0026 - 17.4, z * 0.0026 + 8.2, 3)) *
+      (0.45 + 0.55 * highland);
+    const shoreIn = islandR - 420 + 360 * cliffy;
+    const shoreOut = Math.max(shoreIn + 55, islandR + 160 - 230 * cliffy);
+    const inland = 1 - smoothstep5(shoreIn, shoreOut, d);
 
     // Local relief.
     const hills = this.n1.fbm(x * 0.0022, z * 0.0022, 4, 2.05, 0.52);
