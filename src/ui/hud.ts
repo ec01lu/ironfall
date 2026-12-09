@@ -1,4 +1,5 @@
 import { AMMO_FOR, ITEMS, ItemId } from '../items/items';
+import { PALETTE, withAlpha } from '../style/palette';
 import { Inventory, Slot } from '../items/inventory';
 import { HotbarEntry, MeleeId } from '../items/hotbar';
 import { iconSvg, WEAPON_ICON } from '../items/icons';
@@ -241,7 +242,7 @@ export class HUD {
     const rMax = size / 2 - 6;
     ctx.clearRect(0, 0, size, size);
     // Rings and the crosshair.
-    ctx.strokeStyle = 'rgba(190, 210, 180, 0.10)';
+    ctx.strokeStyle = withAlpha(PALETTE.signal, 0.1);
     ctx.lineWidth = 1;
     for (const f of [0.35, 0.7, 1]) {
       ctx.beginPath();
@@ -253,14 +254,14 @@ export class HUD {
     ctx.moveTo(cx, cy - rMax); ctx.lineTo(cx, cy + rMax);
     ctx.stroke();
     // View cone, pointing up: the disc turns with the player.
-    ctx.fillStyle = 'rgba(235, 228, 210, 0.06)';
+    ctx.fillStyle = withAlpha(PALETTE.text, 0.06);
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, rMax, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
     ctx.closePath();
     ctx.fill();
     // Player.
-    ctx.fillStyle = '#f4efe2';
+    ctx.fillStyle = PALETTE.text;
     ctx.beginPath();
     ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
     ctx.fill();
@@ -269,11 +270,11 @@ export class HUD {
       const r = clamp01(c.dist / range) * (rMax - 3);
       const x = cx - Math.sin(c.rel) * r;
       const y = cy - Math.cos(c.rel) * r;
-      ctx.fillStyle = c.elite ? 'rgba(255,138,58,0.22)' : 'rgba(255,74,58,0.20)';
+      ctx.fillStyle = withAlpha(c.elite ? PALETTE.accent : PALETTE.danger, c.elite ? 0.22 : 0.2);
       ctx.beginPath();
       ctx.arc(x, y, 6, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = c.elite ? '#ff8a3a' : '#ff4a3a';
+      ctx.fillStyle = c.elite ? PALETTE.accent : PALETTE.danger;
       ctx.beginPath();
       ctx.arc(x, y, c.elite ? 3 : 2.4, 0, Math.PI * 2);
       ctx.fill();

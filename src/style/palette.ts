@@ -119,3 +119,9 @@ export const TERRAIN_TINT = {
   beach: rgb01(PALETTE.terrainBeach),
   seabed: rgb01(PALETTE.terrainSeabed),
 } as const;
+
+/** '#rrggbb' + alpha -> 'rgba(r, g, b, a)' for canvas drawing contexts. */
+export function withAlpha(hex: string, alpha: number): string {
+  const [r, g, b] = rgb01(hex);
+  return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${alpha})`;
+}

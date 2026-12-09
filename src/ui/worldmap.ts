@@ -1,4 +1,5 @@
 import { ACTIVITIES, ActivityId, ActivityStates, MONUMENTS, MonumentDef, activityById } from '../world/monuments';
+import { PALETTE, withAlpha } from '../style/palette';
 export interface WorldMapData {
   /** Half extent of the world in metres; the map scales to it. */
   extent: number;
@@ -10,7 +11,7 @@ export interface WorldMapData {
 }
 
 const STATE_LABEL: Record<string, string> = { idle: 'AVAILABLE', active: 'IN PROGRESS', complete: 'COMPLETE' };
-const STATE_COLOR: Record<string, string> = { idle: '#e0a24a', active: '#7fd8a4', complete: '#5d6a5d' };
+const STATE_COLOR: Record<string, string> = { idle: PALETTE.accent, active: PALETTE.green, complete: PALETTE.dim2 };
 
 /**
  * Full-screen monument map (M). The canvas draws the valley from above:
@@ -81,14 +82,14 @@ export class WorldMap {
 
     // Ground: a soft valley glow fading to ink.
     const bg = ctx.createRadialGradient(cx, cy, 8, cx, cy, Math.max(w, h) * 0.72);
-    bg.addColorStop(0, '#17241c');
-    bg.addColorStop(0.55, '#0d1511');
-    bg.addColorStop(1, '#060a08');
+    bg.addColorStop(0, PALETTE.ink3);
+    bg.addColorStop(0.55, PALETTE.ink2);
+    bg.addColorStop(1, PALETTE.ink);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
     // Grid.
-    ctx.strokeStyle = 'rgba(160,190,160,0.07)';
+    ctx.strokeStyle = withAlpha(PALETTE.signal, 0.07);
     ctx.lineWidth = 1;
     const grid = data.extent;
     for (let g = -grid; g <= grid; g += 100) {
@@ -104,14 +105,14 @@ export class WorldMap {
 
     // Range rings and the playable boundary.
     ctx.setLineDash([4, 8]);
-    ctx.strokeStyle = 'rgba(224,162,74,0.10)';
+    ctx.strokeStyle = withAlpha(PALETTE.accent, 0.1);
     for (let r = 100; r < data.extent; r += 100) {
       ctx.beginPath();
       ctx.arc(cx, cy, r * scale, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    ctx.strokeStyle = 'rgba(224,162,74,0.28)';
+    ctx.strokeStyle = withAlpha(PALETTE.accent, 0.28);
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(cx, cy, data.extent * scale, 0, Math.PI * 2);
@@ -120,7 +121,7 @@ export class WorldMap {
     // Dirt tracks and roads across the world.
     for (const road of data.roads) {
       if (road.length < 2) continue;
-      ctx.strokeStyle = 'rgba(190,170,130,0.32)';
+      ctx.strokeStyle = withAlpha(PALETTE.dim, 0.32);
       ctx.lineWidth = Math.max(1.5, 5 * scale);
       ctx.beginPath();
       ctx.moveTo(sx(road[0][0]), sy(road[0][1]));
@@ -133,10 +134,10 @@ export class WorldMap {
       const x = sx(f.x);
       const y = sy(f.z);
       ctx.globalAlpha = 0.75;
-      ctx.fillStyle = f.owner === 'player' ? '#e0a24a' : '#c0392b';
+      ctx.fillStyle = f.owner === 'player' ? PALETTE.accent : PALETTE.dangerDeep;
       ctx.fillRect(x - 7, y - 7, 14, 14);
       ctx.globalAlpha = 1;
-      ctx.fillStyle = '#0a0d09';
+      ctx.fillStyle = PALETTE.ink;
       ctx.font = '700 10px ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -147,7 +148,7 @@ export class WorldMap {
     this.boxes = [];
     for (const m of MONUMENTS) {
       const state = m.activity ? data.activities[m.activity] : null;
-      const col = state ? STATE_COLOR[state] ?? '#e0a24a' : '#8a8f7a';
+      const col = state ? STATE_COLOR[state] ?? PALETTE.accent : PALETTE.dim2;
       const x = sx(m.x);
       const y = sy(m.z);
       const r = Math.max(6, m.radius * scale);
@@ -164,7 +165,7 @@ export class WorldMap {
       if (this.selected === m.activity) {
         ctx.beginPath();
         ctx.arc(x, y, r + 4, 0, Math.PI * 2);
-        ctx.strokeStyle = '#f4efe2';
+        ctx.strokeStyle = PALETTE.text;
         ctx.lineWidth = 1;
         ctx.stroke();
       }
@@ -177,9 +178,9 @@ export class WorldMap {
       ctx.font = '600 10px ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = state === 'complete' ? '#8f9a8a' : '#e8e4d8';
+      ctx.fillStyle = state === 'complete' ? PALETTE.dim : PALETTE.text;
       ctx.fillText(m.activity ? activityById(m.activity).name : 'LOOT', x, y - 12);
-      ctx.fillStyle = 'rgba(200,198,180,0.55)';
+      ctx.fillStyle = withAlpha(PALETTE.dim, 0.55);
       ctx.font = '9px ui-monospace, monospace';
       ctx.fillText(m.short, x, y + 18);
       this.boxes.push({ m, x, y, r: Math.max(12, r) });
@@ -190,11 +191,11 @@ export class WorldMap {
       const x = sx(e.x);
       const y = sy(e.z);
       if (x < -8 || y < -8 || x > w + 8 || y > h + 8) continue;
-      ctx.fillStyle = 'rgba(230,70,55,0.16)';
+      ctx.fillStyle = withAlpha(PALETTE.danger, 0.16);
       ctx.beginPath();
       ctx.arc(x, y, 7, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ff4a3a';
+      ctx.fillStyle = PALETTE.danger;
       ctx.beginPath();
       ctx.arc(x, y, 2.4, 0, Math.PI * 2);
       ctx.fill();
@@ -205,8 +206,8 @@ export class WorldMap {
     const py = sy(data.player.z);
     const look = -Math.PI / 2 - data.player.yaw;
     const cone = ctx.createRadialGradient(px, py, 2, px, py, 46);
-    cone.addColorStop(0, 'rgba(244,239,226,0.22)');
-    cone.addColorStop(1, 'rgba(244,239,226,0)');
+    cone.addColorStop(0, withAlpha(PALETTE.text, 0.22));
+    cone.addColorStop(1, withAlpha(PALETTE.text, 0));
     ctx.fillStyle = cone;
     ctx.beginPath();
     ctx.moveTo(px, py);
@@ -216,8 +217,8 @@ export class WorldMap {
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(-data.player.yaw);
-    ctx.fillStyle = '#f4efe2';
-    ctx.strokeStyle = '#12160f';
+    ctx.fillStyle = PALETTE.text;
+    ctx.strokeStyle = PALETTE.ink2;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(0, -9);
@@ -230,7 +231,7 @@ export class WorldMap {
     ctx.restore();
 
     // North.
-    ctx.fillStyle = 'rgba(224,162,74,0.8)';
+    ctx.fillStyle = withAlpha(PALETTE.accent, 0.8);
     ctx.font = '700 11px ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.fillText('N', cx, 18);
