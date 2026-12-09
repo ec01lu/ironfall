@@ -9,7 +9,7 @@ import { spriteTexture } from '../core/textures';
 
 type MatMap = Record<string, THREE.Material>;
 
-export type MeleeTool = 'rock' | 'hatchet' | 'pickaxe';
+export type MeleeTool = 'rock' | 'hatchet' | 'pickaxe' | 'hands';
 
 interface Pose {
   pos: THREE.Vector3;
@@ -67,6 +67,7 @@ export class ViewModel {
   vmVisible = true;
   private meleeTool: MeleeTool = 'rock';
   private meleeGroups: Record<MeleeTool, THREE.Group> = {} as any;
+  private handsFists: THREE.Group[] = [];
   private meleeSwing = 0;
   private meleeTime = 0;
 
@@ -930,23 +931,44 @@ export class ViewModel {
       hand.position.set(0, -0.04, 0);
       g.add(hand);
       this.box(hand, 'glove', 0.062, 0.085, 0.06, 0, 0, 0, 0, 0, 0.18);
-      for (let i = 0; i < 3; i++) this.box(hand, 'glove', 0.018, 0.018, 0.06, 0.028, 0.024 - i * 0.022, -0.02, 0, 0, 0.2);
-      this.box(hand, 'glovePad', 0.05, 0.02, 0.02, -0.02, 0.035, -0.03);
+      this.box(hand, 'glove', 0.018, 0.018, 0.06, 0.028, 0.024, -0.02, 0, 0, 0.2);
       const wrist = new THREE.Vector3(0, -0.08, 0);
       const elbow = new THREE.Vector3(0.06, -0.34, 0.16);
       const dir = new THREE.Vector3().subVectors(elbow, wrist);
-      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.062, dir.length(), 9), this.mat('sleeve'));
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.062, dir.length(), 4), this.mat('sleeve'));
       sleeve.position.copy(wrist).addScaledVector(dir, 0.5);
       sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
       g.add(sleeve);
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.05, 0.035, 9), this.mat('sleeveCuff'));
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.05, 0.035, 4), this.mat('sleeveCuff'));
       cuff.position.copy(wrist).addScaledVector(dir, 0.08);
       cuff.quaternion.copy(sleeve.quaternion);
       g.add(cuff);
     };
     const make = (kind: MeleeTool) => {
       const g = new THREE.Group();
-      if (kind === 'rock') {
+      if (kind === 'hands') {
+        // Bare hands: two low-poly fists with rolled sleeves, no tool. This is
+        // the spawn state, so it has to read clearly and punch left/right.
+        const addFist = (side: number, z: number) => {
+          const fist = new THREE.Group();
+          fist.position.set(side * 0.13, -0.1, z);
+          fist.rotation.set(-0.18, side * -0.22, side * 0.16);
+          this.box(fist, 'glove', 0.078, 0.088, 0.082, 0, 0, 0);
+          this.box(fist, 'glove', 0.021, 0.023, 0.065, side * 0.03, 0.028, -0.032);
+          this.box(fist, 'glove', 0.024, 0.052, 0.03, -side * 0.044, 0.004, -0.006, 0, 0, side * 0.5);
+          const wrist = new THREE.Vector3(0, -0.07, 0.01);
+          const elbow = new THREE.Vector3(side * 0.06, -0.36, 0.2);
+          const dir = new THREE.Vector3().subVectors(elbow, wrist);
+          const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.064, dir.length(), 4), this.mat('sleeve'));
+          sleeve.position.copy(wrist).addScaledVector(dir, 0.5);
+          sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+          fist.add(sleeve);
+          g.add(fist);
+          this.handsFists.push(fist);
+        };
+        addFist(1, -0.03);
+        addFist(-1, 0.05);
+      } else if (kind === 'rock') {
         // A fist-sized chunk of valley granite: flat-shaded, chipped edges.
         const stone = new THREE.MeshStandardMaterial({ color: 0x6d6a5f, roughness: 0.96, metalness: 0.02, flatShading: true });
         const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(0.105, 0), stone);
@@ -1001,6 +1023,7 @@ export class ViewModel {
     make('rock');
     make('hatchet');
     make('pickaxe');
+    make('hands');
   }
 
   setMelee(tool: MeleeTool, active: boolean) {
@@ -1024,6 +1047,25 @@ export class ViewModel {
     this.meleeTime += dt;
 
     const p = this.meleeSwing;
+    const bob = Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 6) * (1 - player.adsT * 0.7);
+
+    if (this.meleeTool === 'hands') {
+      // Two-fist flurry: each fist follows the swing with a small delay, so
+      // bare hands read as alternating jabs instead of one floating block.
+      g.position.set(Math.cos(this.meleeTime * 5.4) * 0.004 * bob, -0.02 + Math.sin(this.meleeTime * 10.8) * 0.006 * bob, -0.1);
+      g.rotation.set(0, 0, 0);
+      for (let i = 0; i < this.handsFists.length; i++) {
+        const f = this.handsFists[i];
+        const side = i === 0 ? 1 : -1;
+        const pp = clamp01((p - i * 0.1) / 0.75);
+        const s = pp < 0.3 ? 0 : pp < 0.6 ? (pp - 0.3) / 0.3 : 1 - (pp - 0.6) / 0.4;
+        const punch = 1 - Math.pow(1 - clamp01(s), 3);
+        f.position.set(side * 0.13 - side * 0.045 * punch, -0.1 + 0.11 * punch + bob * 0.01, (i === 0 ? -0.03 : 0.05) - 0.36 * punch);
+        f.rotation.set(-0.18 - 0.5 * punch, side * -0.22, side * 0.16);
+      }
+      return;
+    }
+
     let windup = 0, strike = 0, recover = 0;
     if (p < 0.28) windup = p / 0.28;
     else if (p < 0.58) strike = (p - 0.28) / 0.3;
@@ -1037,7 +1079,6 @@ export class ViewModel {
     const rotZ = -0.15 - windup * 0.65 + swingCurve * 1.7 - recover * 1.1;
     const rotY = 0.35 + windup * 0.35 - swingCurve * 0.85 + recover * 0.5;
 
-    const bob = Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 6) * (1 - player.adsT * 0.7);
     g.position.set(
       baseX + Math.cos(this.meleeTime * 5.4) * 0.004 * bob,
       baseY + Math.sin(this.meleeTime * 10.8) * 0.006 * bob + Math.sin(this.meleeTime * 1.5) * 0.003,

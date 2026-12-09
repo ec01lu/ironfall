@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CollisionWorld } from '../core/collision';
 import { ItemId } from '../items/items';
-import { clamp01, mulberry32 } from '../core/utils';
-import { distanceToPolyline, Heightfield, LOCATIONS, ROAD } from '../world/heightfield';
+import { clamp01 } from '../core/utils';
+import { Heightfield } from '../world/heightfield';
+import { ChunkInfo, createWorldApi, ResourceKind, WorldApi } from './api';
+import { ScatterPlanner, ScatterSeed } from '../survival/scatter';
 
 export type NodeType = 'tree' | 'boulder' | 'metal' | 'sulfur' | 'hemp' | 'berry';
 
@@ -14,6 +16,8 @@ export interface NodeYield {
 
 interface NodeBase {
   id: number;
+  /** Stable identity from the scatter planner; survives chunk reloads. */
+  key: string;
   type: NodeType;
   x: number;
   z: number;
@@ -26,6 +30,10 @@ interface NodeBase {
   respawn: number;
   shake: number;
   instance: number;
+  /** Stump instance for a felled tree, -1 when none. */
+  stumpInstance: number;
+  /** False when the node exists in a chunk but has no instance slot. */
+  active: boolean;
   collider: any;
   seed: number;
 }
@@ -171,9 +179,50 @@ export class ResourceField {
   private stumpCount = 0;
   private time = 0;
 
-  constructor(private scene: THREE.Scene, private hf: Heightfield, private collision: CollisionWorld, private onShadowDirty: (() => void) | null = null) {
+  private world: WorldApi;
+  private planner: ScatterPlanner;
+  private unsub: (() => void) | null = null;
+  /** Materialised chunks, keyed "cx:cz" (plus the permanent spawn kit). */
+  private chunks = new Map<string, NodeBase[]>();
+  /** Every node ever materialised, by stable key, so colliders and state survive reloads. */
+  private cache = new Map<string, NodeBase>();
+  /** Harvest state for nodes that may not be loaded right now. */
+  private state = new Map<string, { hp: number; dead: boolean; respawn: number }>();
+  private batch = 0;
+  private batchDirty = false;
+  /** Chunks at or below this LOD get real nodes; farther ones stay empty. */
+  private detailLod = 1;
+
+  constructor(
+    private scene: THREE.Scene,
+    _hf: Heightfield,
+    private collision: CollisionWorld,
+    private onShadowDirty: (() => void) | null = null,
+    world?: WorldApi
+  ) {
+    this.world = world ?? createWorldApi(_hf);
+    this.planner = new ScatterPlanner(this.world);
     this.buildInstances();
-    this.populate();
+    this.registerChunks();
+    this.spawnKit();
+  }
+
+  /** Point the field at the shared world instance (the lead wires this once the world lands). */
+  attachWorld(world: WorldApi) {
+    this.unsub?.();
+    this.chunks.clear();
+    this.state.clear();
+    this.world = world;
+    this.planner = new ScatterPlanner(world);
+    this.registerChunks();
+    this.spawnKit();
+    this.rebuild();
+  }
+
+  /** Stop following chunks (only needed when the field is torn down). */
+  dispose() {
+    this.unsub?.();
+    this.unsub = null;
   }
 
   private makeInst(name: string, geo: THREE.BufferGeometry, count: number, cast = true) {
@@ -188,6 +237,7 @@ export class ResourceField {
     inst.receiveShadow = true;
     inst.frustumCulled = false;
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    inst.count = 0;
     this.scene.add(inst);
     this.inst[name] = inst;
     this.counts[name] = 0;
@@ -195,190 +245,246 @@ export class ResourceField {
   }
 
   private buildInstances() {
-    this.makeInst('tree', makeTree(), 80);
-    this.makeInst('boulder', makeBoulder(), 46);
-    this.makeInst('metal', makeBoulder('metal'), 20);
-    this.makeInst('sulfur', makeBoulder('sulfur'), 18);
-    this.makeInst('hemp', makeHemp(), 30, false);
-    this.makeInst('berry', makeBerry(), 22, false);
+    // Capacities are headroom, not cost: count is set to the live node count
+    // on every rebuild, so empty slots are never drawn.
+    this.makeInst('tree', makeTree(), 400);
+    this.makeInst('boulder', makeBoulder(), 320);
+    this.makeInst('metal', makeBoulder('metal'), 160);
+    this.makeInst('sulfur', makeBoulder('sulfur'), 150);
+    this.makeInst('hemp', makeHemp(), 220, false);
+    this.makeInst('berry', makeBerry(), 200, false);
     const stump = new THREE.InstancedMesh(
       makeStump(),
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
-      80
+      400
     );
     stump.castShadow = true;
     stump.frustumCulled = false;
     stump.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    stump.count = 0;
     this.scene.add(stump);
     this.stumpInst = stump;
-    // Hide all initial instances.
-    for (const key of Object.keys(this.inst)) {
-      const inst = this.inst[key];
-      for (let i = 0; i < inst.count; i++) {
-        _m.makeScale(0, 0, 0);
-        inst.setMatrixAt(i, _m);
-      }
-      inst.instanceMatrix.needsUpdate = true;
-    }
-    for (let i = 0; i < stump.count; i++) {
-      _m.makeScale(0, 0, 0);
-      stump.setMatrixAt(i, _m);
-    }
-    stump.instanceMatrix.needsUpdate = true;
   }
 
-  private addNode(type: NodeType, x: number, z: number, scale = 1) {
-    const y = this.hf.height(x, z);
-    const name = type;
-    const inst = this.inst[name];
-    if (!inst || this.counts[name] >= inst.count) return null;
-    const idx = this.counts[name]++;
-    const maxHp = type === 'tree' ? 110 : type === 'boulder' ? 130 : type === 'metal' || type === 'sulfur' ? 150 : type === 'hemp' ? 45 : 25;
+  /* ------------------------- streaming ------------------------- */
+
+  private registerChunks() {
+    this.batch++;
+    this.unsub = this.world.registerChunkConsumer({
+      id: 'resource-field',
+      onChunkLoad: (c) => this.loadChunk(c),
+      onChunkUnload: (c) => this.unloadChunk(c),
+    });
+    this.batch--;
+    if (this.batchDirty) {
+      this.batchDirty = false;
+      this.rebuild();
+    }
+  }
+
+  private chunkKey(c: ChunkInfo) {
+    return `${c.cx}:${c.cz}`;
+  }
+
+  private loadChunk(c: ChunkInfo) {
+    if (c.lod > this.detailLod) return;
+    const key = this.chunkKey(c);
+    if (this.chunks.has(key)) return;
+    const seeds = this.planner.nodesForChunk(c);
+    const list: NodeBase[] = [];
+    for (const seed of seeds) {
+      const node = this.nodeFor(seed);
+      if (!node) continue;
+      if (c.lod <= 0) {
+        if (!node.collider) node.collider = this.addCollider(node);
+        else node.collider.enabled = true;
+      }
+      list.push(node);
+    }
+    this.chunks.set(key, list);
+    this.touch();
+  }
+
+  private unloadChunk(c: ChunkInfo) {
+    const key = this.chunkKey(c);
+    const list = this.chunks.get(key);
+    if (!list) return;
+    for (const n of list) {
+      if (n.collider) n.collider.enabled = false;
+      n.active = false;
+    }
+    this.chunks.delete(key);
+    this.touch();
+  }
+
+  private touch() {
+    if (this.batch > 0) this.batchDirty = true;
+    else this.rebuild();
+  }
+
+  /** A permanent starter cluster around the spawn site so the first minute has resources. */
+  private spawnKit() {
+    const site = this.world.siteFor('spawn') ?? this.world.sites()[0];
+    const cx = site?.x ?? 0;
+    const cz = site?.z ?? 0;
+    const kit: { kind: ResourceKind; dx: number; dz: number; s: number }[] = [
+      { kind: 'tree', dx: -16, dz: -14, s: 1.1 },
+      { kind: 'tree', dx: -22, dz: -6, s: 0.95 },
+      { kind: 'tree', dx: -10, dz: -22, s: 1.05 },
+      { kind: 'boulder', dx: 16, dz: -18, s: 1.2 },
+      { kind: 'boulder', dx: 21, dz: -12, s: 0.9 },
+      { kind: 'hemp', dx: -8, dz: -12, s: 1.1 },
+      { kind: 'berry', dx: 8, dz: -14, s: 1.0 },
+      { kind: 'metal', dx: 26, dz: -25, s: 1.0 },
+      { kind: 'sulfur', dx: 30, dz: -30, s: 0.9 },
+    ];
+    const list: NodeBase[] = [];
+    kit.forEach((k, i) => {
+      const x = cx + k.dx;
+      const z = cz + k.dz;
+      const node = this.nodeFor({ key: `spawn:${k.kind}:${i}`, kind: k.kind, x, z, scale: k.s, rot: i * 1.7 });
+      if (!node) return;
+      if (!node.collider) node.collider = this.addCollider(node);
+      else node.collider.enabled = true;
+      list.push(node);
+    });
+    this.chunks.set('spawn', list);
+  }
+
+  private addCollider(n: NodeBase) {
+    if (n.type === 'tree') return this.collision.addCyl(n.x, n.z, 0.3 * n.scale, n.y, n.y + 3.4 * n.scale, 'wood', 'tree');
+    if (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur') {
+      return this.collision.addCyl(n.x, n.z, 0.85 * n.scale, n.y, n.y + 0.95 * n.scale, 'stone', 'rock');
+    }
+    return this.collision.addCyl(n.x, n.z, 0.42 * n.scale, n.y, n.y + 0.75 * n.scale, 'wood', 'bush');
+  }
+
+  private maxHpFor(type: NodeType) {
+    return type === 'tree' ? 110 : type === 'boulder' ? 130 : type === 'metal' || type === 'sulfur' ? 150 : type === 'hemp' ? 45 : 25;
+  }
+
+  /** Get or create the node for a scatter seed, restoring any saved state. */
+  private nodeFor(seed: ScatterSeed): NodeBase | null {
+    const cached = this.cache.get(seed.key);
+    if (cached) return cached;
+    const maxHp = this.maxHpFor(seed.kind);
     const node: NodeBase = {
       id: this.nextId++,
-      type, x, z, y, scale,
-      rot: Math.random() * Math.PI * 2,
-      hp: maxHp, maxHp,
-      dead: false, respawn: 0, shake: 0,
-      instance: idx,
+      key: seed.key,
+      type: seed.kind,
+      x: seed.x,
+      z: seed.z,
+      y: this.world.heightAt(seed.x, seed.z),
+      scale: seed.scale,
+      rot: seed.rot,
+      hp: maxHp,
+      maxHp,
+      dead: false,
+      respawn: 0,
+      shake: 0,
+      instance: -1,
+      stumpInstance: -1,
+      active: false,
       collider: null,
-      seed: Math.random() * 1000,
+      seed: Math.abs(Math.sin(seed.x * 12.9898 + seed.z * 78.233)) * 1000,
     };
-    if (type === 'tree') {
-      node.collider = this.collision.addCyl(x, z, 0.3 * scale, y, y + 3.4 * scale, 'wood', 'tree');
-    } else if (type === 'boulder' || type === 'metal' || type === 'sulfur') {
-      node.collider = this.collision.addCyl(x, z, 0.85 * scale, y, y + 0.95 * scale, 'stone', 'rock');
-    } else if (type === 'hemp' || type === 'berry') {
-      node.collider = this.collision.addCyl(x, z, 0.42 * scale, y, y + 0.75 * scale, 'wood', 'bush');
+    const st = this.state.get(seed.key);
+    if (st) {
+      node.hp = st.hp;
+      node.dead = st.dead;
+      node.respawn = st.respawn;
     }
-    this.nodes.push(node);
-    this.updateNodeMatrix(node);
+    this.cache.set(seed.key, node);
     return node;
   }
 
-  private updateNodeMatrix(node: NodeBase) {
-    const inst = this.inst[node.type];
-    if (!inst) return;
-    const dead = node.dead;
-    if (node.type === 'tree') {
-      _p.set(node.x, node.y, node.z);
-      _e.set(0, node.rot, node.shake > 0 ? Math.sin(this.time * 34 + node.seed) * node.shake * 0.03 : 0);
+  /**
+   * Compact every live node into the instance buffers. Runs on chunk changes
+   * and save loads only, never per frame.
+   */
+  private rebuild() {
+    const nodes: NodeBase[] = [];
+    for (const key of Object.keys(this.inst)) this.counts[key] = 0;
+    let stumpCount = 0;
+    const stumpCap = this.stumpInst.instanceMatrix.count;
+    this.stumpCount = 0;
+    const chunkKeys = [...this.chunks.keys()].sort();
+    for (const ck of chunkKeys) {
+      const list = this.chunks.get(ck)!;
+      for (const n of list) {
+        const inst = this.inst[n.type];
+        if (!inst) continue;
+        if (this.counts[n.type] >= inst.instanceMatrix.count) {
+          n.active = false;
+          n.instance = -1;
+          continue;
+        }
+        n.instance = this.counts[n.type]++;
+        n.active = true;
+        if (n.type === 'tree' && n.dead) {
+          n.stumpInstance = stumpCount < stumpCap ? stumpCount++ : -1;
+        } else {
+          n.stumpInstance = -1;
+        }
+        nodes.push(n);
+      }
+    }
+    for (const [type, inst] of Object.entries(this.inst)) {
+      inst.count = this.counts[type];
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    }
+    this.stumpCount = stumpCount;
+    this.stumpInst.count = stumpCount;
+    this.stumpInst.instanceMatrix.needsUpdate = true;
+    this.nodes = nodes;
+    for (const n of nodes) this.writeNode(n);
+  }
+
+  /** Write one node's transform and damage tint into its instance slot. */
+  private writeNode(n: NodeBase) {
+    const inst = this.inst[n.type];
+    if (!inst || !n.active || n.instance < 0) return;
+    const dead = n.dead;
+    if (n.type === 'tree') {
+      const s = dead ? 0.0001 : n.scale;
+      _p.set(n.x, n.y, n.z);
+      _e.set(0, n.rot, n.shake > 0 ? Math.sin(this.time * 34 + n.seed) * n.shake * 0.03 : 0);
       _q.setFromEuler(_e);
-      const s = dead ? 0.0001 : node.scale;
       _s.set(s, s, s);
       _m.compose(_p, _q, _s);
-      inst.setMatrixAt(node.instance, _m);
-      if (dead) {
-        _p.set(node.x, node.y - 0.02, node.z);
-        _e.set(0, node.rot, 0);
-        _q.setFromEuler(_e);
-        _s.set(node.scale, node.scale, node.scale);
-        _m.compose(_p, _q, _s);
-        this.stumpInst.setMatrixAt(node.instance, _m);
-        this.stumpInst.instanceMatrix.needsUpdate = true;
-        this.stumpCount = Math.max(this.stumpCount, node.instance + 1);
-      } else {
-        _m.makeScale(0, 0, 0);
-        this.stumpInst.setMatrixAt(node.instance, _m);
+      inst.setMatrixAt(n.instance, _m);
+      if (n.stumpInstance >= 0) {
+        if (dead) {
+          _p.set(n.x, n.y - 0.02, n.z);
+          _e.set(0, n.rot, 0);
+          _q.setFromEuler(_e);
+          _s.set(n.scale, n.scale, n.scale);
+          _m.compose(_p, _q, _s);
+        } else {
+          _m.makeScale(0, 0, 0);
+        }
+        this.stumpInst.setMatrixAt(n.stumpInstance, _m);
         this.stumpInst.instanceMatrix.needsUpdate = true;
       }
     } else {
-      _p.set(node.x, node.y, node.z);
-      _e.set(0, node.rot, node.shake > 0 ? Math.sin(this.time * 30 + node.seed) * node.shake * 0.02 : 0);
+      _p.set(n.x, n.y, n.z);
+      _e.set(0, n.rot, n.shake > 0 ? Math.sin(this.time * 30 + n.seed) * n.shake * 0.02 : 0);
       _q.setFromEuler(_e);
-      let s = dead ? 0.0001 : node.scale;
-      if (dead && (node.type === 'boulder' || node.type === 'metal' || node.type === 'sulfur')) s = node.scale * 0.34;
-      _s.set(s, s * (node.type === 'boulder' || node.type === 'metal' || node.type === 'sulfur' ? 0.9 : 1), s);
+      let s = dead ? 0.0001 : n.scale;
+      if (dead && (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur')) s = n.scale * 0.34;
+      _s.set(s, s * (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur' ? 0.9 : 1), s);
       _m.compose(_p, _q, _s);
-      inst.setMatrixAt(node.instance, _m);
+      inst.setMatrixAt(n.instance, _m);
     }
     inst.instanceMatrix.needsUpdate = true;
-    const f = clamp01(node.hp / node.maxHp);
+    const f = clamp01(n.hp / n.maxHp);
     _c.setRGB(0.55 + f * 0.45, 0.55 + f * 0.45, 0.55 + f * 0.45);
-    inst.setColorAt(node.instance, _c);
+    inst.setColorAt(n.instance, _c);
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
   }
 
-  private populate() {
-    const rng = mulberry32(991133);
-    const avoid = (x: number, z: number) => {
-      if (distanceToPolyline(x, z, ROAD) < 6) return true;
-      for (const loc of [LOCATIONS.spawn, LOCATIONS.checkpoint, LOCATIONS.compound, LOCATIONS.ridge, LOCATIONS.village]) {
-        if (Math.hypot(x - loc.x, z - loc.z) < 30) return true;
-      }
-      return false;
-    };
-
-    // Trees: clusters in the valley and along the wash.
-    for (let i = 0; i < 68; i++) {
-      let x = 0, z = 0, tries = 0;
-      do {
-        const a = rng() * Math.PI * 2;
-        const r = 30 + Math.pow(rng(), 0.7) * 400;
-        x = LOCATIONS.compound.x + Math.cos(a) * r;
-        z = LOCATIONS.compound.z + Math.sin(a) * r;
-        tries++;
-      } while ((avoid(x, z) || Math.hypot(x, z) > 460) && tries < 40);
-      this.addNode('tree', x, z, 0.8 + rng() * 0.65);
-    }
-    for (let i = 0; i < 40; i++) {
-      let x = 0, z = 0, tries = 0;
-      do {
-        const a = rng() * Math.PI * 2;
-        const r = 25 + Math.pow(rng(), 0.65) * 400;
-        x = LOCATIONS.compound.x + Math.cos(a) * r;
-        z = LOCATIONS.compound.z + Math.sin(a) * r;
-        tries++;
-      } while ((avoid(x, z) || Math.hypot(x, z) > 460) && tries < 40);
-      this.addNode('boulder', x, z, 0.65 + rng() * 1.1);
-    }
-    for (let i = 0; i < 16; i++) {
-      const a = rng() * Math.PI * 2;
-      const r = 60 + rng() * 340;
-      const x = LOCATIONS.compound.x + Math.cos(a) * r;
-      const z = LOCATIONS.compound.z + Math.sin(a) * r;
-      this.addNode('metal', x, z, 0.8 + rng() * 0.6);
-    }
-    for (let i = 0; i < 14; i++) {
-      const a = rng() * Math.PI * 2;
-      const r = 80 + rng() * 330;
-      const x = LOCATIONS.compound.x + Math.cos(a) * r;
-      const z = LOCATIONS.compound.z + Math.sin(a) * r;
-      this.addNode('sulfur', x, z, 0.8 + rng() * 0.55);
-    }
-    for (let i = 0; i < 26; i++) {
-      let x = 0, z = 0, tries = 0;
-      do {
-        const a = rng() * Math.PI * 2;
-        const r = 20 + Math.pow(rng(), 0.7) * 390;
-        x = LOCATIONS.compound.x + Math.cos(a) * r;
-        z = LOCATIONS.compound.z + Math.sin(a) * r;
-        tries++;
-      } while ((avoid(x, z) || Math.hypot(x, z) > 455) && tries < 30);
-      this.addNode('hemp', x, z, 0.9 + rng() * 0.5);
-    }
-    for (let i = 0; i < 18; i++) {
-      let x = 0, z = 0, tries = 0;
-      do {
-        const a = rng() * Math.PI * 2;
-        const r = 20 + Math.pow(rng(), 0.7) * 360;
-        x = LOCATIONS.compound.x + Math.cos(a) * r;
-        z = LOCATIONS.compound.z + Math.sin(a) * r;
-        tries++;
-      } while ((avoid(x, z) || Math.hypot(x, z) > 440) && tries < 30);
-      this.addNode('berry', x, z, 0.9 + rng() * 0.45);
-    }
-    // Some guaranteed resources near the FOB so the loop starts immediately.
-    const fx = LOCATIONS.spawn.x, fz = LOCATIONS.spawn.z;
-    this.addNode('tree', fx - 16, fz - 14, 1.1);
-    this.addNode('tree', fx - 22, fz - 6, 0.95);
-    this.addNode('tree', fx - 10, fz - 22, 1.05);
-    this.addNode('boulder', fx + 16, fz - 18, 1.2);
-    this.addNode('boulder', fx + 21, fz - 12, 0.9);
-    this.addNode('hemp', fx - 8, fz - 12, 1.1);
-    this.addNode('berry', fx + 8, fz - 14, 1.0);
-    this.addNode('metal', fx + 26, fz - 25, 1.0);
-  }
+  /* ------------------------- gameplay ------------------------- */
 
   /**
    * Closest node under the melee ray. The ray is intersected with the node's
@@ -393,11 +499,9 @@ export class ResourceField {
       if (n.dead) continue;
       const height = n.type === 'tree' ? 4.2 * n.scale : n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur' ? 1.1 * n.scale : 0.9;
       const y0 = n.y - 0.25, y1 = n.y + height + 0.35;
-      // Generous radius for foliage and boulders.
       const rad = n.type === 'tree' ? 0.42 : (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur') ? 1.0 * n.scale : 0.55;
       const ox = origin.x - n.x, oz = origin.z - n.z;
       const a = dir.x * dir.x + dir.z * dir.z;
-      // Interval of t spent inside the horizontal (infinite) cylinder.
       let hEnter = -Infinity;
       let hExit = Infinity;
       if (a > 1e-7) {
@@ -411,7 +515,6 @@ export class ResourceField {
       } else if (ox * ox + oz * oz > rad * rad) {
         continue;
       }
-      // Interval of t spent inside the node's height band.
       let vEnter = -Infinity;
       let vExit = Infinity;
       if (Math.abs(dir.y) > 1e-6) {
@@ -422,7 +525,6 @@ export class ResourceField {
       } else if (origin.y < y0 || origin.y > y1) {
         continue;
       }
-      // A hit is the first t where both intervals overlap in front of the camera.
       const t = Math.max(hEnter, vEnter, 0);
       if (t > Math.min(hExit, vExit) || t >= bestT) continue;
       bestT = t;
@@ -431,8 +533,8 @@ export class ResourceField {
     return best;
   }
 
-  harvest(node: NodeBase, tool: 'hatchet' | 'pickaxe' | 'rock' | 'none', hitDir: THREE.Vector3): NodeYield[] {
-    if (node.dead) return [];
+  harvest(node: NodeBase, tool: 'hatchet' | 'pickaxe' | 'rock' | 'hands' | 'none', _hitDir: THREE.Vector3): NodeYield[] {
+    if (node.dead || !node.active) return [];
     let damage = 7;
     let yields: { id: ItemId; count: number }[] = [];
     const scale = node.scale;
@@ -440,17 +542,20 @@ export class ResourceField {
       if (tool === 'hatchet') { damage = 34 * scale; yields = [{ id: 'wood', count: Math.round(12 * scale) }]; }
       else if (tool === 'pickaxe') { damage = 10; yields = [{ id: 'wood', count: 3 }]; }
       else if (tool === 'rock') { damage = 18; yields = [{ id: 'wood', count: 6 }]; }
+      else if (tool === 'hands') { damage = 13; yields = [{ id: 'wood', count: 4 }]; }
       else { damage = 6; yields = [{ id: 'wood', count: 2 }]; }
     } else if (node.type === 'boulder') {
       if (tool === 'pickaxe') { damage = 30 * scale; yields = [{ id: 'stone', count: Math.round(13 * scale) }]; }
       else if (tool === 'hatchet') { damage = 12; yields = [{ id: 'stone', count: 3 }]; }
       else if (tool === 'rock') { damage = 20; yields = [{ id: 'stone', count: 8 }]; }
+      else if (tool === 'hands') { damage = 11; yields = [{ id: 'stone', count: 3 }]; }
       else { damage = 5; yields = [{ id: 'stone', count: 1 }]; }
     } else if (node.type === 'metal' || node.type === 'sulfur') {
       const ore: ItemId = node.type === 'metal' ? 'metal' : 'sulfur';
       if (tool === 'pickaxe') { damage = 28 * scale; yields = [{ id: ore, count: Math.round(7 * scale) }, { id: 'stone', count: 4 }]; }
       else if (tool === 'hatchet') { damage = 10; yields = [{ id: ore, count: 2 }, { id: 'stone', count: 2 }]; }
       else if (tool === 'rock') { damage = 16; yields = [{ id: ore, count: 3 }, { id: 'stone', count: 2 }]; }
+      else if (tool === 'hands') { damage = 8; yields = [{ id: ore, count: 1 }, { id: 'stone', count: 1 }]; }
       else { damage = 5; yields = [{ id: ore, count: 1 }]; }
     } else if (node.type === 'hemp') {
       damage = 22;
@@ -466,10 +571,15 @@ export class ResourceField {
       node.dead = true;
       node.respawn = respawnDelay(node.type);
       if (node.collider) node.collider.enabled = false;
-      // The node just left the scene: its shadow must not stay behind.
+      // A felled tree leaves a stump even between chunk rebuilds.
+      if (node.type === 'tree' && node.stumpInstance < 0 && this.stumpCount < this.stumpInst.instanceMatrix.count) {
+        node.stumpInstance = this.stumpCount++;
+        this.stumpInst.count = this.stumpCount;
+      }
       this.onShadowDirty?.();
     }
-    this.updateNodeMatrix(node);
+    this.state.set(node.key, { hp: node.hp, dead: node.dead, respawn: node.respawn });
+    this.writeNode(node);
     return yields;
   }
 
@@ -481,57 +591,72 @@ export class ResourceField {
         if (n.respawn <= 0) {
           n.dead = false;
           n.hp = n.maxHp;
+          n.respawn = 0;
+          this.state.delete(n.key);
           if (n.collider) n.collider.enabled = true;
-          this.updateNodeMatrix(n);
+          this.writeNode(n);
           this.onShadowDirty?.();
         }
         continue;
       }
       if (n.shake > 0) {
         n.shake = Math.max(0, n.shake - dt * 2.4);
-        this.updateNodeMatrix(n);
+        this.writeNode(n);
       }
     }
-    // Nothing else to do: updateNodeMatrix() flags the instance buffer exactly
-    // when it writes a matrix, so the GPU only re-uploads on change.
   }
 
   resetAll() {
-    for (const n of this.nodes) {
+    this.state.clear();
+    for (const n of this.cache.values()) {
       n.dead = false;
       n.hp = n.maxHp;
       n.shake = 0;
       n.respawn = 0;
       if (n.collider) n.collider.enabled = true;
-      this.updateNodeMatrix(n);
     }
+    this.rebuild();
   }
 
   serialize() {
-    return this.nodes.map((n) => ({
+    const out = this.nodes.map((n) => ({
       i: n.id,
+      k: n.key,
       d: n.dead,
       hp: Math.round(n.hp),
-      // Remaining regrow timer, so abort/continue cannot farm a harvested node.
       r: n.dead ? Math.round(n.respawn * 10) / 10 : 0,
     }));
+    const loaded = new Set(this.nodes.map((n) => n.key));
+    for (const [k, st] of this.state) {
+      if (loaded.has(k)) continue;
+      out.push({ i: -1, k, d: st.dead, hp: Math.round(st.hp), r: st.dead ? Math.round(st.respawn * 10) / 10 : 0 });
+    }
+    return out;
   }
 
-  load(data: { i: number; d: boolean; hp: number; r?: number }[]) {
-    const map = new Map(data.map((d) => [d.i, d]));
-    for (const n of this.nodes) {
-      const d = map.get(n.id);
-      if (!d) continue;
-      n.hp = d.hp;
-      n.dead = d.d;
-      if (n.dead) {
-        n.respawn = typeof d.r === 'number' && d.r > 0 ? d.r : respawnDelay(n.type);
-        if (n.collider) n.collider.enabled = false;
+  load(data: { i: number; k?: string; d: boolean; hp: number; r?: number }[]) {
+    const byId = new Map(this.cache.values() as any);
+    for (const d of data) {
+      if (d.k) {
+        this.state.set(d.k, { hp: d.hp, dead: d.d, respawn: d.d && d.r ? d.r : 0 });
       } else {
-        n.respawn = 0;
-        if (n.collider) n.collider.enabled = true;
+        // Legacy save without keys: match the old numeric instance id.
+        for (const n of byId.values() as any) {
+          if ((n as NodeBase).id === d.i) {
+            this.state.set((n as NodeBase).key, { hp: d.hp, dead: d.d, respawn: d.d && d.r ? d.r : 0 });
+            break;
+          }
+        }
       }
-      this.updateNodeMatrix(n);
     }
+    for (const n of this.cache.values()) {
+      const st = this.state.get(n.key);
+      if (!st) continue;
+      n.hp = st.hp;
+      n.dead = st.dead;
+      n.respawn = st.respawn;
+      if (n.collider) n.collider.enabled = !st.dead;
+    }
+    this.rebuild();
   }
 }
