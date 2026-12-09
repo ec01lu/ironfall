@@ -1,9 +1,9 @@
 # Ironfall
 
-A browser-based, single-player open-world survival FPS. One valley, five monuments and no
-extraction: you drop with a revolver, a rock and a handful of rounds, then scavenge, fight and
-build your kit from what the world and its garrisons carry. Three.js + TypeScript + Vite, with
-every asset generated at runtime.
+A browser-based, single-player open-world survival FPS. One seeded open world, monuments
+instead of missions and no extraction: you drop with a revolver, bare hands and a handful of
+rounds, then scavenge, fight and build your kit from what the world and its garrisons carry.
+Three.js + TypeScript + Vite, with every asset generated at runtime.
 
 ## Run it
 
@@ -27,7 +27,8 @@ the activities:
 | Village Depot | Scavenge — loot, stash and hard-to-see hostiles |
 | Ridge Relay | Defense — hold the relay against escalating waves |
 
-- **Start:** .44 Magnum, a rock, 18 rounds. There is no loadout choice.
+- **Start:** .44 Magnum, bare hands, 18 rounds. There is no deploy screen, no mission select
+  and no loadout choice: the menu drops you straight into the world.
 - **Scavenging:** weapons, ammo and equipment come from enemy drops, caches and the world.
   A pickup goes into the bag; the six-slot quick bar is assigned from the inventory panel.
 - **Threat:** dormant garrisons wake per monument, and a 60 m radar plus compass notches show
@@ -49,7 +50,7 @@ the activities:
 | `R` | Reload |
 | `1`–`6` | Quick-bar slots (assign them in the inventory) |
 | Wheel | Cycle the quick bar; zoom while scoped |
-| `X` | Cycle melee tool |
+| `X` | Cycle melee tool (bare hands, then any crafted) |
 | `Z` | Cycle sniper zero 100–500 m |
 | `Q` | Laser rangefinder |
 | `E` | Interact / loot / drink / install / enter-exit vehicle |
@@ -64,8 +65,8 @@ the activities:
 
 ## What is in the build
 
-- **Procedural valley** — 2.4 km² heightfield, mountains, dry wash, mesas, outpost, village,
-  checkpoint, ridge battery, dynamic sky, dusk and night lighting.
+- **Procedural world** — a seeded heightfield with a mountain ring, ridges, dry wash, mesas and
+  the monument landmarks, a dynamic sky, and a day/night mood.
 - **Combat** — hitscan rifles/SMG/shotgun/revolver, projectile sniper with travel, drop,
   wind drift and zeroing; headshots with a quiet synthesized crunch, falloff, recoil, spread,
   muzzle flash, tracers, shell casings, hitmarkers and kill feed. Near misses suppress:
@@ -75,8 +76,9 @@ the activities:
 - **Enemies** — grunt, marksman and heavy insurgents with cover, flanking, suppression
   reactions, garrison objectives and dormant per-monument groups.
 - **Squad** — AI teammates that follow, hold, engage, get downed and can be revived.
-- **Survival and building** — gathering, crafting, foundations, walls, campfires, sleeping bags,
-  sandbag barricades, a workbench, drivable vehicles, hunger/thirst and downed/revive.
+- **Survival and building** — bare-hands gathering, crafting, foundations, walls, campfires,
+  sleeping bags, sandbag barricades, a workbench, drivable vehicles, hunger/thirst and
+  downed/revive.
 - **Performance** — instanced vegetation, merged static geometry, per-monument enemy
   activation, distance culling and a capped pixel ratio.
 
