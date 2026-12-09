@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import type { LevelBuilder } from '../outpost';
 import { mulberry32 } from '../../core/utils';
 import type { MonumentInstance } from './types';
+import { buildLandmark } from './landmarks';
 
 /** Build one monument's footprint. Deterministic per instance id. */
 export function buildMonument(b: LevelBuilder, m: MonumentInstance): void {
@@ -68,6 +69,10 @@ export function buildMonument(b: LevelBuilder, m: MonumentInstance): void {
       break;
     case 'military-tunnel':
       buildTunnel(b, x, z, R, rng);
+      break;
+    default:
+      // The landmark catalogue (landmarks.ts + landmark-build-*.ts).
+      buildLandmark(b, m, rng);
       break;
   }
 }
