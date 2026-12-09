@@ -3177,7 +3177,8 @@ export class Game {
       this.player.fov = targetFov;
 
       // Movement (blocked while building).
-      this.player.update(dt, this.input, !this.buildMode && !this.paused, this.downed ? 0.32 : 1);
+      // Build mode no longer roots the player: you walk the site while placing.
+      this.player.update(dt, this.input, !this.paused, this.downed ? 0.32 : 1);
       this.camera.updateMatrixWorld();
 
       // Weapons (a downed player cannot use any).
