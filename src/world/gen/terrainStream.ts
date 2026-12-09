@@ -20,6 +20,7 @@ import { PropScatter } from './props';
 import { BIOME_PALETTE } from './biomes';
 import type { BiomeId } from '../api';
 import { findMonumentSites } from './sites';
+import { PALETTE, TERRAIN_TINT, rgb01 } from '../../style/palette';
 import type { ChunkInfo } from '../api';
 
 interface ChunkGeom {
@@ -89,7 +90,7 @@ export class TerrainStreamer {
     this.water = new THREE.Mesh(
       wg,
       new THREE.MeshStandardMaterial({
-        color: 0x2b5a70,
+        color: PALETTE.water,
         transparent: true,
         opacity: 0.84,
         roughness: 0.32,
@@ -296,13 +297,15 @@ export class TerrainStreamer {
     if (h < 4) {
       const t = clamp01(1 - Math.max(0, h) / 4);
       const rocky = id === 'rock' || id === 'tundra' || id === 'ash' || id === 'badlands';
-      r = lerp(r, rocky ? 0.6 : 0.8, t);
-      g = lerp(g, rocky ? 0.58 : 0.73, t);
-      b = lerp(b, rocky ? 0.54 : 0.52, t);
+      const [br, bg, bb] = TERRAIN_TINT.beach;
+      const beach = rocky ? [br * 0.78, bg * 0.8, bb * 0.92] : [br, bg, bb];
+      r = lerp(r, beach[0], t);
+      g = lerp(g, beach[1], t);
+      b = lerp(b, beach[2], t);
     }
     if (h < WATER_LEVEL) {
       const d = clamp01((WATER_LEVEL - h) / 20);
-      r = lerp(r, 0.13, d); g = lerp(g, 0.22, d); b = lerp(b, 0.25, d);
+      r = lerp(r, TERRAIN_TINT.seabed[0], d); g = lerp(g, TERRAIN_TINT.seabed[1], d); b = lerp(b, TERRAIN_TINT.seabed[2], d);
     }
     // Light and slope shading.
     const shade = 0.86 + macro * 0.22 + macro2 * 0.06 - slope * 0.3;
@@ -372,7 +375,7 @@ export class TerrainStreamer {
     this.appendRibbon(
       this.hf.road.samples.map((s) => ({ x: s.x, z: s.z })),
       5.6,
-      [0.42, 0.34, 0.23],
+      rgb01(PALETTE.road),
       positions,
       colors,
       indices
@@ -409,7 +412,7 @@ export class TerrainStreamer {
           z: it * it * s.z + 2 * it * t * cz + t * t * ez,
         });
       }
-      this.appendRibbon(pts, 4.2, [0.38, 0.31, 0.21], positions, colors, indices);
+      this.appendRibbon(pts, 4.2, rgb01(PALETTE.roadMinor), positions, colors, indices);
     }
 
     const geo = new THREE.BufferGeometry();
@@ -504,7 +507,7 @@ export class TerrainStreamer {
         const pz = cz + Math.sin(ang) * w;
         verts.push(px, WATER_LEVEL - 1, pz);
         verts.push(px * 0.98 + cx * 0.02, WATER_LEVEL + hgt * (0.35 + 0.65 * Math.abs(Math.sin(ang * 1.7 + i))), pz * 0.98 + cz * 0.02);
-        cols.push(0.42, 0.44, 0.44, 0.5, 0.51, 0.5);
+        cols.push(...rgb01(PALETTE.dim2), ...rgb01(PALETTE.dim));
       }
       for (let s = 0; s < sides; s++) {
         const a0 = base + s * 2;

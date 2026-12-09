@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp01, smoothstep, TAU } from '../core/utils';
+import { PALETTE } from '../style/palette';
 
 /**
  * Day/night clock and sky palette for the open world.
@@ -63,22 +64,22 @@ export function createPalette(): SkyPalette {
 }
 
 /* Palette anchors. Kept as constants so sampling is pure arithmetic. */
-const DAY_ZEN = new THREE.Color(0x1a5c9c);
-const DAY_HOR = new THREE.Color(0xd98a52);
-const DAY_SUN = new THREE.Color(0xffd7a1);
-const DUSK_ZEN = new THREE.Color(0x2a3560);
-const DUSK_HOR = new THREE.Color(0xe07a3e);
-const DUSK_SUN = new THREE.Color(0xff9b5c);
-const NIGHT_ZEN = new THREE.Color(0x040a1a);
-const NIGHT_HOR = new THREE.Color(0x1c2a3d);
-const NIGHT_MOON = new THREE.Color(0x9db4e0);
+const DAY_ZEN = new THREE.Color(PALETTE.skyDayZenith);
+const DAY_HOR = new THREE.Color(PALETTE.skyDayHorizon);
+const DAY_SUN = new THREE.Color(PALETTE.skyDaySun);
+const DUSK_ZEN = new THREE.Color(PALETTE.skyDuskZenith);
+const DUSK_HOR = new THREE.Color(PALETTE.skyDuskHorizon);
+const DUSK_SUN = new THREE.Color(PALETTE.skyDuskSun);
+const NIGHT_ZEN = new THREE.Color(PALETTE.skyNightZenith);
+const NIGHT_HOR = new THREE.Color(PALETTE.skyNightHorizon);
+const NIGHT_MOON = new THREE.Color(PALETTE.moon);
 
-const DAY_HEMI_SKY = new THREE.Color(0xa8c2dc);
-const DAY_HEMI_GROUND = new THREE.Color(0x9d7a52);
-const NIGHT_HEMI_SKY = new THREE.Color(0x5f7ea8);
-const NIGHT_HEMI_GROUND = new THREE.Color(0x3a3226);
-const DAY_FILL = new THREE.Color(0x9dbcda);
-const NIGHT_FILL = new THREE.Color(0x6d88b8);
+const DAY_HEMI_SKY = new THREE.Color(PALETTE.hemiDaySky);
+const DAY_HEMI_GROUND = new THREE.Color(PALETTE.hemiDayGround);
+const NIGHT_HEMI_SKY = new THREE.Color(PALETTE.hemiNightSky);
+const NIGHT_HEMI_GROUND = new THREE.Color(PALETTE.hemiNightGround);
+const DAY_FILL = new THREE.Color(PALETTE.fillDay);
+const NIGHT_FILL = new THREE.Color(PALETTE.fillNight);
 
 /** Length of one full day/night cycle, in seconds. */
 export const DAY_LENGTH = 900;
