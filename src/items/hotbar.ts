@@ -2,7 +2,7 @@ import type { WeaponId } from '../entities/weapon';
 import type { ItemId } from './items';
 
 /** Melee tools are carried, not consumed, so they are their own kind. */
-export type MeleeId = 'rock' | 'hatchet' | 'pickaxe';
+export type MeleeId = 'bare' | 'rock' | 'hatchet' | 'pickaxe';
 
 export type HotbarEntry =
   | { kind: 'weapon'; id: WeaponId }

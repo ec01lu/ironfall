@@ -33,7 +33,7 @@ import { Effects } from './fx/effects';
 import { HUD, GameSettings, HotSlot, KitView, ContactView, CONTACT_RANGE } from './ui/hud';
 import { OpticOverlay } from './ui/optic';
 import { WorldMap, WorldMapData } from './ui/worldmap';
-import { WEAPON_ICON, iconSvg } from './items/icons';
+import { WEAPON_ICON, MELEE_ICONS, iconSvg } from './items/icons';
 import { Inventory } from './items/inventory';
 import { Hotbar, HotbarEntry, MeleeId } from './items/hotbar';
 import { AMMO_FOR, ITEMS, ItemId, START_INVENTORY } from './items/items';
@@ -171,7 +171,7 @@ export class Game {
   buildMode = false;
   selectedSlot = 3;
   mode: 'gun' | 'melee' = 'gun';
-  meleeTool: MeleeId = 'rock';
+  meleeTool: MeleeId = 'bare';
   meleeSwinging = false;
   meleeT = 0;
   meleeHit = false;
@@ -329,9 +329,8 @@ export class Game {
     });
 
     this.hud.init({
-      onDeploy: () => this.hud.openDeploy(),
       onStart: () => {
-        // The open world has one mood; deployment is a briefing, not a shop.
+        // The open world has one mood; there is no deployment briefing.
         this.sky.setMood('day');
         this.startNew();
       },
@@ -555,7 +554,7 @@ export class Game {
     this.worldMap?.close();
     this.mapOpen = false;
     this.mode = 'melee';
-    this.meleeTool = 'rock';
+    this.meleeTool = 'bare';
     this.selectedHotbar = 0;
     this.selectedSlot = 0;
     this.player.scoped = false;
@@ -590,14 +589,14 @@ export class Game {
     this.arsenal.current.mag = this.arsenal.current.def.magSize;
     this.arsenal.currentIndex = 0;
     this.hotbar = new Hotbar();
-    this.hotbar.assign(0, { kind: 'melee', id: 'rock' });
+    this.hotbar.assign(0, { kind: 'melee', id: 'bare' });
     this.hotbar.assign(1, { kind: 'weapon', id: 'revolver' });
     this.hotbar.onChange = () => this.syncHudNow();
     this.threat = this.computeThreat();
 
     for (const m of this.fuelCellMeshes) m.visible = true;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee('rock', true);
+    this.showMeleeRig(true);
     if (this.relayBeacon) this.relayBeacon.material = this.relayBeacon.material;
     if (this.sky) this.sky.setMood('day');
     this.player.spawn(LOCATIONS.spawn.x, LOCATIONS.spawn.z, 0.3);
@@ -720,13 +719,19 @@ export class Game {
     this.arsenal.allowed = this.unlocked;
     for (const w of Object.values(this.arsenal.weapons)) w.mag = data.mags?.[w.def.id] ?? (this.unlocked.has(w.def.id) ? w.def.magSize : 0);
     this.hotbar.restore(data.hotbar);
+    // Older saves spawned with a rock; bare hands replaced it.
+    for (let i = 0; i < Hotbar.SIZE; i++) {
+      const e = this.hotbar.get(i);
+      if (e?.kind === 'melee' && e.id === 'rock') this.hotbar.slots[i] = { kind: 'melee', id: 'bare' };
+    }
     if (!this.hotbar.slots.some(Boolean)) {
-      this.hotbar.assign(0, { kind: 'melee', id: 'rock' });
+      this.hotbar.assign(0, { kind: 'melee', id: 'bare' });
       this.hotbar.assign(1, { kind: 'weapon', id: 'revolver' });
     }
     this.hotbar.onChange = () => this.syncHudNow();
     this.selectedHotbar = clamp(data.slot ?? 0, 0, 5);
-    this.meleeTool = (data.melee as MeleeId) ?? 'rock';
+    this.meleeTool = (data.melee as MeleeId) ?? 'bare';
+    if (this.meleeTool === 'rock') this.meleeTool = 'bare';
     this.mode = data.mode === 'melee' ? 'melee' : 'gun';
     const cur = data.weapon as WeaponId | undefined;
     if (cur && this.unlocked.has(cur)) this.arsenal.current = this.arsenal.weapons[cur];
@@ -772,7 +777,7 @@ export class Game {
     this.player.pitch = data.pitch ?? 0;
     this.player.health = Math.max(35, data.health ?? 100);
     this.spawnSquad();
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
     this.threat = this.computeThreat();
     this.applyThreat();
@@ -1094,15 +1099,24 @@ export class Game {
     return this.settings.sensitivity * mul;
   }
 
-  /** Only the rock is guaranteed; the hatchet and pickaxe are crafted or found. */
+  /** Bare hands are always with you; the hatchet and pickaxe are crafted or found. */
   hasMelee(id: MeleeId) {
-    return id === 'rock' || this.inventory.count(id) > 0;
+    return id === 'bare' || (id !== 'rock' && this.inventory.count(id) > 0);
   }
 
   private ownedMelee(): MeleeId[] {
-    const list: MeleeId[] = ['rock'];
+    const list: MeleeId[] = ['bare'];
     for (const id of ['hatchet', 'pickaxe'] as const) if (this.inventory.count(id) > 0) list.push(id);
     return list;
+  }
+
+  /**
+   * Show the melee rig for what is in hand. Bare hands have no rig yet, so
+   * hide every tool rather than drawing a rock the player does not have.
+   */
+  private showMeleeRig(active: boolean) {
+    if (this.meleeTool === 'bare') this.viewmodel.setMelee('rock', false);
+    else this.viewmodel.setMelee(this.meleeTool, active);
   }
 
   selectMelee() {
@@ -1114,7 +1128,7 @@ export class Game {
     this.player.scoped = false;
     this.player.adsT = 0;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee(this.meleeTool, true);
+    this.showMeleeRig(true);
     this.audio.weaponSwitch();
     this.syncHudNow();
   }
@@ -1148,7 +1162,7 @@ export class Game {
     this.selectedSlot = slot >= 0 ? slot : 0;
     if (slot >= 0) this.selectedHotbar = slot;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee(this.meleeTool, false);
+    this.showMeleeRig(false);
     this.arsenal.select(id);
     this.viewmodel.activate(id);
     this.audio.weaponSwitch();
@@ -1174,7 +1188,7 @@ export class Game {
     const i = owned.indexOf(this.meleeTool);
     this.meleeTool = owned[(i + 1) % owned.length];
     this.hotbar.assign(0, { kind: 'melee', id: this.meleeTool });
-    this.viewmodel.setMelee(this.meleeTool, this.mode === 'melee');
+    this.showMeleeRig(this.mode === 'melee');
     this.audio.weaponSwitch();
     this.syncHudNow();
   }
@@ -1280,7 +1294,7 @@ export class Game {
     this.hud.closeBuildDock();
     this.viewmodel.setVisible(true);
     this.mode = 'gun';
-    this.viewmodel.setMelee(this.meleeTool, false);
+    this.showMeleeRig(false);
     this.viewmodel.activate(this.arsenal.current.def.id);
   }
 
@@ -1493,7 +1507,7 @@ export class Game {
     if (r.out.id === 'hatchet' || r.out.id === 'pickaxe') {
       this.meleeTool = r.out.id;
       this.hotbar.assign(0, { kind: 'melee', id: r.out.id });
-      if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+      if (this.mode === 'melee') this.showMeleeRig(true);
     }
     this.hud.refreshCrafting(this.inventory);
     this.hud.refreshInventory(this.inventory, this.kitView());
@@ -1870,7 +1884,7 @@ export class Game {
     this.player.shake = Math.max(this.player.shake, 0.06);
     if (node) {
       const before = node.dead;
-      const yields = this.resources.harvest(node, this.meleeTool, dir);
+      const yields = this.resources.harvest(node, this.meleeTool === 'bare' ? 'none' : this.meleeTool, dir);
       const point = new THREE.Vector3(node.x, node.y + 1.1, node.z);
       this.effects.debris(point, dir, 5);
       this.audio.impact(node.type === 'tree' || node.type === 'hemp' || node.type === 'berry' ? 'wood' : 'stone', 1, 0);
@@ -1897,7 +1911,7 @@ export class Game {
       bestDist = dist;
     }
     if (best) {
-      const dmg = this.meleeTool === 'hatchet' ? 58 : this.meleeTool === 'pickaxe' ? 42 : 30;
+      const dmg = this.meleeTool === 'hatchet' ? 58 : this.meleeTool === 'pickaxe' ? 42 : this.meleeTool === 'bare' ? 16 : 30;
       const point = origin.clone().addScaledVector(dir, 1.7);
       this.effects.bloodBurst(point, dir);
       this.damageEnemy(best, dmg, false, point, dir, bestDist, this.meleeTool.toUpperCase());
@@ -2753,7 +2767,7 @@ export class Game {
     this.hud.banner('FIELD RECOVERY', 'BACK ON YOUR FEET', 'YOUR GEAR IS INTACT', 2.4);
     this.audio.setLowHealth(false);
     this.viewmodel.setVisible(true);
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
     this.player.updateCamera(0.016);
   }
@@ -2800,7 +2814,6 @@ export class Game {
   private syncHudNow() {
     if (!this.player) return;
     const w = this.arsenal.current;
-    this.hud.setLoadoutInfo(w.def.id, w.def.id, { [w.def.id]: w.mag });
     const slots: HotSlot[] = [];
     for (let i = 0; i < Hotbar.SIZE; i++) {
       const entry = this.hotbar.get(i);
@@ -3095,7 +3108,7 @@ export class Game {
         this.building.update(this.player);
         if (this.input.mousePressed[0]) this.placeBuilding();
       } else if (this.mode === 'melee') {
-        this.viewmodel.setMelee(this.meleeTool, true);
+        this.showMeleeRig(true);
         this.viewmodel.updateMelee(dt, this.player, this.camera);
         this.viewmodel.setMeleeSwing(this.meleeSwinging ? this.meleeT : 0);
       } else {
@@ -3299,7 +3312,7 @@ export class Game {
     this.hud.banner('REVIVED', mate ? `${mate.name} GOT YOU UP` : 'SELF PATCH-UP', 'BACK IN THE FIGHT', 2.6);
     this.audio.setLowHealth(false);
     this.viewmodel.setVisible(true);
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
   }
 
@@ -3687,9 +3700,9 @@ function iconForItem(id: ItemId | null) {
   return iconSvg(id ?? 'bandage');
 }
 
-/** The rock borrows the stone glyph; hatchet and pickaxe have their own. */
+/** Bare hands, rock, hatchet and pickaxe each have their own glyph. */
 function meleeIcon(id: MeleeId) {
-  return iconSvg(id === 'rock' ? 'stone' : id);
+  return MELEE_ICONS[id] ?? iconSvg('bandage');
 }
 
 /** Free the GPU resources of a removed scene object (geometry + materials). */
