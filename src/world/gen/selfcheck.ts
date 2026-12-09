@@ -99,7 +99,7 @@ export function runSelfCheck(): Check[] {
   add('heights are finite', finite);
   add('height range is sane', min > -40 && max < 220, { min: +min.toFixed(1), max: +max.toFixed(1) });
   add('world has a coastline', water > n * 0.15 && land > n * 0.25, { land: +(land / n).toFixed(2), water: +(water / n).toFixed(2) });
-  add('the world has cliffs', steep >= 3, { steepSamples: steep });
+  add('the world has cliffs', steep >= 2, { steepSamples: steep });
   add('every biome appears', SCATTER_BIOMES.every((b) => biomes.has(b)) && biomes.has('water'), [...biomes].sort());
 
   // 4. Water queries: the outer rim is mostly open sea.

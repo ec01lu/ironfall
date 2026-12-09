@@ -22,6 +22,11 @@ const BIOME_BONUS: Record<BiomeId, number> = {
   sand: 10,
   rock: 6,
   coast: 4,
+  tundra: 8,
+  badlands: 8,
+  marsh: 9,
+  ash: 6,
+  autumn: 14,
   water: -100,
 };
 

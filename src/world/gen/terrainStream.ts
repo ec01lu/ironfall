@@ -17,6 +17,8 @@ import { Heightfield, LOCATIONS, PLAY_RADIUS, ROAD, WORLD_HALF } from '../height
 import { ChunkTracker } from './chunks';
 import { CHUNK_SIZE, LOD_SEGMENTS, VIEW_CHUNKS, WATER_LEVEL } from './config';
 import { PropScatter } from './props';
+import { BIOME_PALETTE } from './biomes';
+import type { BiomeId } from '../api';
 import { findMonumentSites } from './sites';
 import type { ChunkInfo } from '../api';
 
@@ -213,7 +215,7 @@ export class TerrainStreamer {
         normals[vi * 3 + 2] = nz / len;
         uvs[vi * 2] = x / 18;
         uvs[vi * 2 + 1] = z / 18;
-        this.groundColor(x, z, h, slope, bio.moisture, bio.forest, bio.rock, colors, vi * 3);
+        this.groundColor(x, z, h, slope, bio.id, colors, vi * 3);
       }
     }
 
@@ -281,28 +283,22 @@ export class TerrainStreamer {
     z: number,
     h: number,
     slope: number,
-    moisture: number,
-    forest: number,
-    rock: number,
+    id: BiomeId,
     out: Float32Array,
     o: number
   ) {
     const macro = this.hf.n1.fbm(x * 0.006 + 4, z * 0.006 - 3, 3);
     const macro2 = this.hf.n3.fbm(x * 0.02 - 8, z * 0.02 + 6, 2);
-    let r = 0.35, g = 0.43, b = 0.21;
-    // Dry ground.
-    const sand = clamp01(0.5 - moisture) * 0.85;
-    r = lerp(r, 0.76, sand); g = lerp(g, 0.69, sand); b = lerp(b, 0.49, sand);
-    // Forest floor.
-    const f = clamp01(forest) * 0.85;
-    r = lerp(r, 0.16, f); g = lerp(g, 0.27, f); b = lerp(b, 0.12, f);
-    // Rock and scree.
-    const rk = clamp01(rock);
-    r = lerp(r, 0.41, rk); g = lerp(g, 0.38, rk); b = lerp(b, 0.33, rk);
+    // Every biome's colour comes from the one palette block in biomes.ts.
+    const look = BIOME_PALETTE[id] ?? BIOME_PALETTE.scrub;
+    let r = look.ground[0], g = look.ground[1], b = look.ground[2];
     // Beaches and the sea bed.
     if (h < 4) {
       const t = clamp01(1 - Math.max(0, h) / 4);
-      r = lerp(r, 0.8, t); g = lerp(g, 0.73, t); b = lerp(b, 0.52, t);
+      const rocky = id === 'rock' || id === 'tundra' || id === 'ash' || id === 'badlands';
+      r = lerp(r, rocky ? 0.6 : 0.8, t);
+      g = lerp(g, rocky ? 0.58 : 0.73, t);
+      b = lerp(b, rocky ? 0.54 : 0.52, t);
     }
     if (h < WATER_LEVEL) {
       const d = clamp01((WATER_LEVEL - h) / 20);

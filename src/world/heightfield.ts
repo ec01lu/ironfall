@@ -1,5 +1,6 @@
 import { Simplex2 } from '../core/noise';
 import { clamp01, lerp, smoothstep5 } from '../core/utils';
+import type { BiomeId } from './api';
 import {
   ISLAND_RADIUS,
   PLAY_RADIUS as GEN_PLAY_RADIUS,
@@ -76,6 +77,8 @@ export class Heightfield {
   n2: Simplex2;
   n3: Simplex2;
   n4: Simplex2;
+  n5: Simplex2;
+  n6: Simplex2;
   seed: number;
   readonly road: RoadPath;
   /** Terrain height on the road centreline, so the corridor stays smooth. */
@@ -88,6 +91,8 @@ export class Heightfield {
     this.n2 = new Simplex2(seed + 71);
     this.n3 = new Simplex2(seed + 133);
     this.n4 = new Simplex2(seed + 911);
+    this.n5 = new Simplex2(seed + 1777);
+    this.n6 = new Simplex2(seed + 2411);
     this.road = new RoadPath(ROAD, 4);
 
     // Flatten pads settle onto the terrain they sit on.
@@ -100,6 +105,36 @@ export class Heightfield {
     }
   }
 
+  /**
+   * Large-scale climate masks shared by the terrain shape and the biome map:
+   * cold (tundra), arid (badlands), wet lowland (marsh), volcanic ash and
+   * autumn woodland. Bands of one low-frequency field keep regions coherent.
+   */
+  private _clx = NaN;
+  private _clz = NaN;
+  private _clh = NaN;
+  private _clv = { cold: 0, arid: 0, marsh: 0, ash: 0, autumn: 0 };
+
+  private climate(x: number, z: number, h: number) {
+    // shapeOnly and biome() ask for the same vertex back to back; a one-entry
+    // cache saves a second round of noise for every terrain vertex.
+    if (x === this._clx && z === this._clz && h === this._clh) return this._clv;
+    const realm = this.n5.fbm(x * 0.00052 + 13.7, z * 0.00052 - 6.2, 2);
+    const volc = this.n6.fbm(x * 0.0011 - 21.3, z * 0.0011 + 11.8, 2);
+    const marshN = this.n5.fbm(x * 0.0009 + 41.2, z * 0.0009 - 23.5, 2);
+    const cold = clamp01(smoothstep5(0.02, 0.5, -realm) * 0.75 + smoothstep5(50, 105, h) * 0.6);
+    const arid = smoothstep5(0.05, 0.5, realm) * (1 - cold * 0.6);
+    const marsh = smoothstep5(0.2, 0.6, marshN) * (1 - smoothstep5(8, 26, h)) * (1 - arid * 0.7);
+    const ash = smoothstep5(0.32, 0.66, volc) * (1 - marsh * 0.5);
+    // Autumn sits in the temperate middle band of the same field.
+    const autumn = clamp01(1 - Math.abs(realm) * 2.4) * (1 - cold) * (1 - arid) * (1 - ash);
+    this._clx = x;
+    this._clz = z;
+    this._clh = h;
+    this._clv = { cold, arid, marsh, ash, autumn };
+    return this._clv;
+  }
+
   /** Raw terrain shape: island, biomes at large scale, cliffs and lakes. */
   private shapeOnly(x: number, z: number) {
     const d = Math.hypot(x, z);
@@ -110,24 +145,24 @@ export class Heightfield {
     const islandR = ISLAND_RADIUS + coast * 300 + coast2 * 70;
 
     // Region fields: highlands, wet lowlands.
-    const region = this.n4.fbm(x * 0.00062 - 5.3, z * 0.00062 + 2.7, 3);
+    const region = this.n4.fbm(x * 0.00062 - 5.3, z * 0.00062 + 2.7, 2);
     const highland = smoothstep5(0, 0.5, region);
-    const wet = smoothstep5(-0.15, 0.4, this.n1.fbm(x * 0.0009 + 9.3, z * 0.0009 - 4.1, 3));
+    const wet = smoothstep5(-0.15, 0.4, this.n1.fbm(x * 0.0009 + 9.3, z * 0.0009 - 4.1, 2));
 
     // Some coasts are long beaches, others are sheer rock walls dropping
     // straight into the sea. The cliff mask narrows the shore transition.
     const cliffy =
-      smoothstep5(0.12, 0.55, this.n3.fbm(x * 0.0026 - 17.4, z * 0.0026 + 8.2, 3)) *
+      smoothstep5(0.12, 0.55, this.n3.fbm(x * 0.0026 - 17.4, z * 0.0026 + 8.2, 2)) *
       (0.45 + 0.55 * highland);
     const shoreIn = islandR - 420 + 360 * cliffy;
     const shoreOut = Math.max(shoreIn + 55, islandR + 160 - 230 * cliffy);
     const inland = 1 - smoothstep5(shoreIn, shoreOut, d);
 
     // Local relief.
-    const hills = this.n1.fbm(x * 0.0022, z * 0.0022, 4, 2.05, 0.52);
-    const roll = this.n2.fbm(x * 0.0072, z * 0.0072, 3);
-    const detail = this.n3.fbm(x * 0.045, z * 0.045, 2);
-    const mountain = this.n4.ridged(x * 0.0021 + 3.1, z * 0.0021 - 7.4, 4);
+    const hills = this.n1.fbm(x * 0.0022, z * 0.0022, 3, 2.05, 0.52);
+    const roll = this.n2.fbm(x * 0.0072, z * 0.0072, 2);
+    const detail = this.n3.fbm(x * 0.045, z * 0.045, 1);
+    const mountain = this.n4.ridged(x * 0.0021 + 3.1, z * 0.0021 - 7.4, 3);
 
     const shore = smoothstep5(0.45, 0.95, inland);
     const mtn = smoothstep5(0.3, 0.9, inland) * (0.18 + highland * 0.82);
@@ -157,6 +192,33 @@ export class Heightfield {
     // Dunes on the dry coast.
     const dune = smoothstep5(0.15, 0.55, this.n2.billow(x * 0.006 + 4.2, z * 0.006 - 8.8, 3)) * (1 - wet) * shore;
     h += dune * 5;
+
+    // Climate regions reshape the land: eroded badlands, snowy tundra rises,
+    // boggy marsh flats with ponds, volcanic cones and gentle autumn woods.
+    {
+      const cl = this.climate(x, z, h);
+      const landMask = smoothstep5(0.3, 0.7, inland);
+      if (cl.arid > 0.12) {
+        const bad = this.n4.ridged(x * 0.006 + 2.3, z * 0.006 - 5.1, 3);
+        const gully = smoothstep5(0.5, 0.78, this.n2.fbm(x * 0.02 - 6, z * 0.02 + 8, 2));
+        h += (cl.arid * (bad - 0.42) * 18 - cl.arid * gully * 6) * landMask;
+      }
+      if (cl.cold > 0.12) {
+        h += cl.cold * (6 + this.n3.fbm(x * 0.01, z * 0.01, 2) * 4) * landMask;
+      }
+      if (cl.marsh > 0.12) {
+        const bog = 1.4 + this.n3.fbm(x * 0.008 + 3, z * 0.008 - 7, 2) * 1.2;
+        h = lerp(h, Math.min(h, bog), cl.marsh * 0.75 * landMask);
+        h -= cl.marsh * smoothstep5(0.55, 0.75, this.n6.fbm(x * 0.006 + 5, z * 0.006 - 9, 2)) * 4 * landMask;
+      }
+      if (cl.ash > 0.12) {
+        const cone = smoothstep5(0.5, 0.8, this.n4.ridged(x * 0.005 - 4.3, z * 0.005 + 7.2, 3));
+        h += cl.ash * cone * 22 * landMask;
+      }
+      if (cl.autumn > 0.12) {
+        h += cl.autumn * this.n2.fbm(x * 0.006, z * 0.006, 2) * 2 * landMask;
+      }
+    }
 
     // Far offshore: flatten the sea floor, then raise a few islets.
     const seaMask = smoothstep5(0.35, 0, inland);
@@ -263,13 +325,25 @@ export class Heightfield {
       (patch * 0.7 + 0.5) * (1 - smoothstep5(0.22, 0.55, slope)) * (0.3 + moisture * 0.9) * (1 - rock * 0.5)
     );
 
-    let id: 'sand' | 'scrub' | 'forest' | 'rock' | 'coast' | 'water' = 'scrub';
+    const cl = this.climate(x, z, h);
+    let id: BiomeId = 'scrub';
     if (h < WATER_LEVEL) id = 'water';
     else if (h < 4) id = 'coast';
+    else if (cl.cold > 0.55) id = 'tundra';
+    else if (cl.ash > 0.5) id = 'ash';
+    else if (cl.marsh > 0.5) id = 'marsh';
+    else if (cl.arid > 0.5) id = 'badlands';
+    else if (cl.autumn > 0.6 && forest > 0.3) id = 'autumn';
     else if (rock > 0.55) id = 'rock';
     else if (forest > 0.5) id = 'forest';
     else if (moisture < 0.34) id = 'sand';
-    return { id, slope, grass, rock, scrub, moisture, forest };
+    let outMoisture = moisture;
+    if (id === 'marsh') outMoisture = 1;
+    else if (id === 'badlands') outMoisture = 0.08;
+    else if (id === 'ash') outMoisture = 0.15;
+    else if (id === 'autumn') outMoisture = Math.max(moisture, 0.6);
+    else if (id === 'tundra') outMoisture = Math.max(moisture, 0.45);
+    return { id, slope, grass, rock, scrub, moisture: outMoisture, forest };
   }
 
   /** Convenience for the site finder, which only needs the biome id. */
