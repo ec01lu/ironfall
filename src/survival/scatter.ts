@@ -1,4 +1,4 @@
-import { ChunkInfo, ResourceKind, ScatterRegion, WorldApi } from '../world/api';
+import { BiomeId, ChunkInfo, ResourceKind, ScatterRegion, WorldApi } from '../world/api';
 import { mulberry32 } from '../core/utils';
 
 /**
@@ -29,6 +29,18 @@ export interface ScatterOptions {
   /** Skip ground steeper than this (0 flat .. 1 cliff). */
   maxSlope?: number;
 }
+
+/**
+ * If the world hands us no region for a biome, keep it harvestable anyway:
+ * a biome with nothing to gather reads as dead space.
+ */
+const FALLBACK_BIOME: Partial<Record<BiomeId, ResourceKind[]>> = {
+  forest: ['tree', 'tree', 'hemp', 'berry'],
+  scrub: ['hemp', 'berry', 'tree'],
+  rock: ['boulder', 'metal', 'sulfur'],
+  sand: ['boulder', 'hemp'],
+  coast: ['hemp', 'berry', 'boulder'],
+};
 
 const DEFAULTS: Required<ScatterOptions> = {
   density: 1.2,
@@ -93,8 +105,13 @@ export class ScatterPlanner {
       if (this.world.isWater(x, z)) continue;
       if (this.world.slopeAt(x, z) > this.opts.maxSlope) continue;
       const biome = this.world.biomeAt(x, z).id;
-      const candidates = byBiome.get(biome);
-      if (!candidates || candidates.length === 0) continue;
+      let candidates = byBiome.get(biome);
+      if (!candidates || candidates.length === 0) {
+        const fallback = FALLBACK_BIOME[biome];
+        if (!fallback) continue;
+        candidates = fallback.map((kind, i) => ({ id: `${biome}-fallback-${kind}-${i}`, kind, weight: 1, biome, monumentClearance: 25 }));
+        byBiome.set(biome, candidates);
+      }
       // Weighted pick inside the biome's regions.
       let total = 0;
       for (const r of candidates) total += r.weight;

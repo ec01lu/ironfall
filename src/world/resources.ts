@@ -34,6 +34,8 @@ interface NodeBase {
   stumpInstance: number;
   /** False when the node exists in a chunk but has no instance slot. */
   active: boolean;
+  /** Biome colour tint, multiplied with the damage tint. */
+  tint: THREE.Color;
   collider: any;
   seed: number;
 }
@@ -359,6 +361,20 @@ export class ResourceField {
     return this.collision.addCyl(n.x, n.z, 0.42 * n.scale, n.y, n.y + 0.75 * n.scale, 'wood', 'bush');
   }
 
+  /** Per-biome tint so the same low-poly mesh reads differently per region. */
+  private tintFor(x: number, z: number) {
+    const c = new THREE.Color(1, 1, 1);
+    switch (this.world.biomeAt(x, z).id) {
+      case 'forest': c.setRGB(0.86, 1.02, 0.82); break;
+      case 'rock': c.setRGB(0.92, 0.92, 0.98); break;
+      case 'sand': c.setRGB(1.06, 0.97, 0.82); break;
+      case 'scrub': c.setRGB(1.0, 1.0, 0.88); break;
+      case 'coast': c.setRGB(0.94, 1.02, 0.9); break;
+      default: break;
+    }
+    return c;
+  }
+
   private maxHpFor(type: NodeType) {
     return type === 'tree' ? 110 : type === 'boulder' ? 130 : type === 'metal' || type === 'sulfur' ? 150 : type === 'hemp' ? 45 : 25;
   }
@@ -385,6 +401,7 @@ export class ResourceField {
       instance: -1,
       stumpInstance: -1,
       active: false,
+      tint: this.tintFor(seed.x, seed.z),
       collider: null,
       seed: Math.abs(Math.sin(seed.x * 12.9898 + seed.z * 78.233)) * 1000,
     };
@@ -479,7 +496,7 @@ export class ResourceField {
     }
     inst.instanceMatrix.needsUpdate = true;
     const f = clamp01(n.hp / n.maxHp);
-    _c.setRGB(0.55 + f * 0.45, 0.55 + f * 0.45, 0.55 + f * 0.45);
+    _c.setRGB(0.55 + f * 0.45, 0.55 + f * 0.45, 0.55 + f * 0.45).multiply(n.tint);
     inst.setColorAt(n.instance, _c);
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
   }
@@ -564,6 +581,11 @@ export class ResourceField {
       damage = 15;
       yields = [{ id: 'berry', count: 2 + Math.floor(Math.random() * 2) }];
     }
+    // Gathering follows the biome: a forest gives more wood, a rock field
+    // more stone, the coast more berries and hemp.
+    const biome = this.world.biomeAt(node.x, node.z).id;
+    const rich = biome === 'forest' ? 1.2 : biome === 'rock' ? 1.15 : biome === 'coast' ? 1.1 : 1;
+    if (rich !== 1) yields = yields.map((y) => ({ id: y.id, count: Math.max(1, Math.round(y.count * rich)) }));
     node.hp -= damage;
     node.shake = 0.5;
     if (node.hp <= 0) {

@@ -77,7 +77,7 @@ void main() {
   }
 
   // Thin cirrus clouds projected onto a virtual plane.
-  if (d.y > 0.01) {
+  if (d.y > 0.01 && uDay > 0.02) {
     vec2 uv = d.xz / (d.y + 0.16) * 0.55;
     uv += vec2(uTime * 0.0018, uTime * 0.0011);
     float c1 = fbm(uv * 2.1 + 3.0);

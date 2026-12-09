@@ -50,12 +50,16 @@ const day = await page.evaluate(async () => {
   sky.setTime(0.745);
   const dusk = { mood: sky.mood, dusk: sky.palette.dusk, horizon: sky.palette.horizon.getHex() };
   sky.setTime(0.0);
-  const night = { mood: sky.mood, day: sky.palette.day, night: sky.palette.night, sunY: sky.palette.sunY, sunI: sky.sun.intensity, fillI: sky.fill.intensity, moonY: sky.moonDir.y, exposure: g.renderer.toneMappingExposure };
+  const night = { mood: sky.mood, day: sky.palette.day, night: sky.palette.night, sunY: sky.palette.sunY, sunI: sky.sun.intensity, fillI: sky.fill.intensity, moonY: sky.moonDir.y, exposure: g.renderer.toneMappingExposure, starMix: sky.uniforms.uNight.value, noonStarMix: (sky.setTime(0.5), sky.uniforms.uNight.value) };
   // The clock advances while playing.
   sky.setTime(0.4);
   const t0 = sky.timeOfDay;
-  await new Promise((r) => setTimeout(r, 1200));
-  const t1 = sky.timeOfDay;
+  let t1 = t0;
+  // Headless rAF can stall for a moment; poll instead of one fixed wait.
+  for (let i = 0; i < 12 && t1 === t0; i++) {
+    await new Promise((r) => setTimeout(r, 400));
+    t1 = sky.timeOfDay;
+  }
   return { noon, dusk, night, advanced: t1 !== t0, t0, t1 };
 });
 assert('clock advances while playing', day.advanced, { t0: day.t0, t1: day.t1 });
@@ -64,6 +68,7 @@ assert('sunset is the dusk phase', day.dusk.mood === 'dusk' && day.dusk.dusk > 0
 assert('midnight is night with the sun below the horizon', day.night.night > 0.9 && day.night.sunY < -0.9 && day.night.sunI < 0.01, day.night);
 assert('the moon is up at night', day.night.moonY > 0.9, day.night);
 assert('night is still readable (exposure up, moon fill on)', day.night.exposure > 1.2 && day.night.fillI > 0.4, day.night);
+assert('stars only come out at night', day.night.starMix > 0.9 && day.night.noonStarMix === 0, { night: day.night.starMix, noon: day.night.noonStarMix });
 
 /* 2. Bare hands --------------------------------------------------------- */
 const hands = await page.evaluate(() => {
@@ -107,7 +112,39 @@ assert('every node has a stable key', scatter.allKeyed, scatter);
 assert('every resource kind is placed', Object.keys(scatter.kinds).length >= 5, scatter.kinds);
 assert('reloading the world reproduces the same nodes', scatter.same, scatter);
 
-/* 4. Performance -------------------------------------------------------- */
+/* 4. Chunk streaming and building on the world --------------------------------- */
+const stream = await page.evaluate(() => {
+  const r = window.game.resources;
+  const before = r.nodes.length;
+  const fake = { cx: 99, cz: 99, x: 9900, z: 9900, size: 100, lod: 0 };
+  r.loadChunk(fake);
+  const after = r.nodes.length;
+  const keys = r.nodes.filter((n) => n.key.startsWith('99:99:')).map((n) => n.key).sort();
+  r.unloadChunk(fake);
+  const back = r.nodes.length;
+  r.loadChunk(fake);
+  const keys2 = r.nodes.filter((n) => n.key.startsWith('99:99:')).map((n) => n.key).sort();
+  r.unloadChunk(fake);
+  return { before, after, back, keys: keys.length, same: keys.length === keys2.length && keys.every((k, i) => k === keys2[i]), restored: r.nodes.length === before };
+});
+assert('a chunk streams its resources in', stream.after > stream.before, stream);
+assert('unloading a chunk removes them again', stream.back === stream.before && stream.restored, stream);
+assert('a chunk reload is deterministic', stream.keys > 0 && stream.same, stream);
+
+const build = await page.evaluate(() => {
+  const g = window.game;
+  g.debug.give('wood', 300);
+  g.enterBuild('foundation');
+  g.building.update(g.player);
+  const t = { ...g.building.target };
+  g.exitBuild();
+  const h = g.building.world.heightAt(t.x, t.z);
+  return { valid: t.valid, x: t.x, z: t.z, y: t.y, h };
+});
+assert('a foundation finds valid ground through the world API', build.valid, build);
+assert('the foundation sits on the terrain', Math.abs(build.y - build.h) < 2.2, build);
+
+/* 5. Performance -------------------------------------------------------- */
 const perf = await page.evaluate(() => {
   const g = window.game;
   g.renderer.info.autoReset = false;
