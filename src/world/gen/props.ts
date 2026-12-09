@@ -24,7 +24,6 @@ export interface PropInstance {
 
 /** Only chunks this near the player carry props. */
 export const PROP_RING = 3;
-const CANDIDATES = 18;
 const CAPACITY: Record<PropKind, number> = { tree: 2400, rock: 1800, bush: 2400 };
 
 const _m = new THREE.Matrix4();
@@ -150,12 +149,14 @@ export class PropScatter {
   private generate(c: ChunkInfo): PropInstance[] {
     const rng = mulberry32((Math.imul(c.cx, 374761393) + Math.imul(c.cz, 668265263) + this.seed) >>> 0);
     const out: PropInstance[] = [];
-    const half = c.size / 2;
-    for (let i = 0; i < CANDIDATES; i++) {
+    const centerBio = this.hf.biome(c.x, c.z).id;
+    // Denser forests and rock fields, thinner dunes and beaches.
+    const count = centerBio === 'forest' ? 26 : centerBio === 'rock' ? 22 : centerBio === 'scrub' ? 20 : 15;
+    for (let i = 0; i < count; i++) {
       const x = c.x + (rng() - 0.5) * c.size;
       const z = c.z + (rng() - 0.5) * c.size;
       const h = this.hf.height(x, z);
-      if (h < 1.2) continue;
+      if (h < 0.8) continue;
       const slope = this.hf.slope(x, z);
       if (slope > 0.5) continue;
       const bio = this.hf.biome(x, z, h, slope);

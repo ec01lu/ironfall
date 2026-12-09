@@ -65,7 +65,7 @@ export class GenWorld implements WorldApi {
     const h = this.hf.height(x, z);
     const b = this.hf.biome(x, z, h, this.hf.slope(x, z));
     const id: BiomeId = h < this.config.waterLevel ? 'water' : b.id;
-    return { id, grass: b.grass, rock: b.rock, moisture: h < 3 ? 1 : b.moisture };
+    return { id, grass: b.grass, rock: b.rock, moisture: h < 4 ? 1 : b.moisture };
   }
 
   isWater(x: number, z: number) {

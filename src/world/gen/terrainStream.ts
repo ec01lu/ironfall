@@ -11,12 +11,13 @@
  */
 import * as THREE from 'three';
 import { groundTextures } from '../../core/textures';
-import { clamp01, lerp } from '../../core/utils';
+import { clamp01, lerp, mulberry32 } from '../../core/utils';
 import type { CollisionWorld } from '../../core/collision';
-import { Heightfield, PLAY_RADIUS, ROAD, WORLD_HALF } from '../heightfield';
+import { Heightfield, LOCATIONS, PLAY_RADIUS, ROAD, WORLD_HALF } from '../heightfield';
 import { ChunkTracker } from './chunks';
 import { CHUNK_SIZE, LOD_SEGMENTS, VIEW_CHUNKS, WATER_LEVEL } from './config';
 import { PropScatter } from './props';
+import { findMonumentSites } from './sites';
 import type { ChunkInfo } from '../api';
 
 interface ChunkGeom {
@@ -148,7 +149,8 @@ export class TerrainStreamer {
   /** Build a few chunks and one merged LOD per frame so the hitch stays small. */
   private step() {
     let built = 0;
-    while (this.buildQueue.length && built < 3) {
+    const t0 = performance.now();
+    while (this.buildQueue.length && built < 6 && performance.now() - t0 < 4) {
       const c = this.buildQueue.shift()!;
       const g = this.buildChunk(c);
       this.geoms.set(`${c.cx},${c.cz}`, g);
@@ -298,8 +300,8 @@ export class TerrainStreamer {
     const rk = clamp01(rock);
     r = lerp(r, 0.41, rk); g = lerp(g, 0.38, rk); b = lerp(b, 0.33, rk);
     // Beaches and the sea bed.
-    if (h < 3) {
-      const t = clamp01(1 - Math.max(0, h) / 3);
+    if (h < 4) {
+      const t = clamp01(1 - Math.max(0, h) / 4);
       r = lerp(r, 0.8, t); g = lerp(g, 0.73, t); b = lerp(b, 0.52, t);
     }
     if (h < WATER_LEVEL) {
@@ -366,46 +368,122 @@ export class TerrainStreamer {
   /* ---------------- static dressing ---------------- */
 
   private buildRoad() {
-    const samples = this.hf.road.samples;
-    const w = 5.6;
     const positions: number[] = [];
-    const uvs: number[] = [];
+    const colors: number[] = [];
     const indices: number[] = [];
-    const n = samples.length;
-    for (let i = 0; i < n; i++) {
-      const s = samples[i];
-      const prev = samples[Math.max(0, i - 1)];
-      const next = samples[Math.min(n - 1, i + 1)];
-      const dx = next.x - prev.x;
-      const dz = next.z - prev.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const nx = -dz / len;
-      const nz = dx / len;
-      const y = this.hf.height(s.x, s.z) + 0.07;
-      positions.push(s.x + (nx * w) / 2, y, s.z + (nz * w) / 2);
-      positions.push(s.x - (nx * w) / 2, y, s.z - (nz * w) / 2);
-      uvs.push(0, i * 0.4, 1, i * 0.4);
-      if (i > 0) {
-        const a = (i - 1) * 2;
-        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+
+    // Main road, from the heightfield's seeded road walk.
+    this.appendRibbon(
+      this.hf.road.samples.map((s) => ({ x: s.x, z: s.z })),
+      5.6,
+      [0.42, 0.34, 0.23],
+      positions,
+      colors,
+      indices
+    );
+
+    // Monument roads: every site gets a track to the nearest point of the
+    // main road, with a seeded bend so they do not look like spokes.
+    const sites = findMonumentSites(this.hf, this.hf.seed, {
+      half: 1600,
+      prefer: Object.values(LOCATIONS),
+    });
+    const rng = mulberry32(this.hf.seed ^ 0x1b2c3d4e);
+    for (const s of sites) {
+      const hit = this.hf.road.nearest(s.x, s.z, 24);
+      if (hit.index < 0) continue;
+      const ex = hit.px;
+      const ez = hit.pz;
+      const dx = ex - s.x;
+      const dz = ez - s.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 50) continue;
+      const mx = (s.x + ex) / 2;
+      const mz = (s.z + ez) / 2;
+      const bend = (rng() - 0.5) * Math.min(220, len * 0.5);
+      const cx = mx + (-dz / len) * bend;
+      const cz = mz + (dx / len) * bend;
+      const pts: { x: number; z: number }[] = [];
+      const steps = Math.max(2, Math.ceil(len / 8));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const it = 1 - t;
+        pts.push({
+          x: it * it * s.x + 2 * it * t * cx + t * t * ex,
+          z: it * it * s.z + 2 * it * t * cz + t * t * ez,
+        });
       }
+      this.appendRibbon(pts, 4.2, [0.38, 0.31, 0.21], positions, colors, indices);
     }
+
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geo.setIndex(indices);
     geo.computeVertexNormals();
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x8a6f4e,
+      vertexColors: true,
       roughness: 1,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.name = 'main-road';
+    mesh.name = 'roads';
     mesh.receiveShadow = true;
     return mesh;
+  }
+
+  /** Drape a road ribbon on the terrain, breaking it over water. */
+  private appendRibbon(
+    pts: { x: number; z: number }[],
+    width: number,
+    color: [number, number, number],
+    positions: number[],
+    colors: number[],
+    indices: number[]
+  ) {
+    let run: { x: number; z: number }[] = [];
+    const flush = () => {
+      if (run.length >= 2) this.appendRun(run, width, color, positions, colors, indices);
+      run = [];
+    };
+    for (const p of pts) {
+      if (this.hf.height(p.x, p.z) < 0.6) flush();
+      else run.push(p);
+    }
+    flush();
+  }
+
+  private appendRun(
+    pts: { x: number; z: number }[],
+    width: number,
+    color: [number, number, number],
+    positions: number[],
+    colors: number[],
+    indices: number[]
+  ) {
+    const base = positions.length / 3;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      const dx = next.x - prev.x;
+      const dz = next.z - prev.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = -dz / len;
+      const nz = dx / len;
+      const y = this.hf.height(p.x, p.z) + 0.07;
+      positions.push(p.x + (nx * width) / 2, y, p.z + (nz * width) / 2);
+      positions.push(p.x - (nx * width) / 2, y, p.z - (nz * width) / 2);
+      const shade = 0.85 + ((i * 13) % 20) / 100;
+      colors.push(color[0] * shade, color[1] * shade, color[2] * shade);
+      colors.push(color[0] * shade, color[1] * shade, color[2] * shade);
+      if (i > 0) {
+        const a = base + (i - 1) * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
   }
 
   private buildHorizon() {

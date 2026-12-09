@@ -257,7 +257,7 @@ export class Heightfield {
 
     let id: 'sand' | 'scrub' | 'forest' | 'rock' | 'coast' | 'water' = 'scrub';
     if (h < WATER_LEVEL) id = 'water';
-    else if (h < 3) id = 'coast';
+    else if (h < 4) id = 'coast';
     else if (rock > 0.55) id = 'rock';
     else if (forest > 0.5) id = 'forest';
     else if (moisture < 0.34) id = 'sand';
