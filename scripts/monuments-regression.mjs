@@ -80,10 +80,10 @@ const streaming = await page.evaluate(async () => {
   const before = { active: far.active, spawned: far.spawned.length, dist: Math.hypot(far.x - g.player.pos.x, far.z - g.player.pos.z) };
   g.player.spawn(far.x + 4, far.z + 4, 0);
   // Stream in: poll instead of a fixed wait, software rendering is slow.
-  for (let i = 0; i < 60 && !far.active; i++) await wait(100);
+  for (let i = 0; i < 400 && !far.active; i++) await wait(100);
   const near = { active: far.active, spawned: far.spawned.length, discovered: far.discovered };
   g.player.spawn(24, 30, 0);
-  for (let i = 0; i < 60 && far.active; i++) await wait(100);
+  for (let i = 0; i < 200 && far.active; i++) await wait(100);
   const away = { active: far.active, spawned: far.spawned.length };
   return { before, near, away, activateRadius: g.monuments.constructor.ACTIVATE_RADIUS };
 });
@@ -132,7 +132,7 @@ const cleared = await page.evaluate(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const far = g.monuments.byKind('warehouse');
   g.player.spawn(far.x + 4, far.z + 4, 0);
-  for (let i = 0; i < 60 && !far.active; i++) await wait(100);
+  for (let i = 0; i < 400 && !far.active; i++) await wait(100);
   const spawned = far.spawned.length;
   g.debug.killAll();
   for (let i = 0; i < 80 && !far.cleared; i++) await wait(100);

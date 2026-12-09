@@ -371,6 +371,11 @@ export class ResourceField {
       case 'sand': c.setRGB(1.06, 0.97, 0.82); break;
       case 'scrub': c.setRGB(1.0, 1.0, 0.88); break;
       case 'coast': c.setRGB(0.94, 1.02, 0.9); break;
+      case 'tundra': c.setRGB(0.9, 0.98, 1.02); break;
+      case 'badlands': c.setRGB(1.08, 0.94, 0.8); break;
+      case 'marsh': c.setRGB(0.88, 1.02, 0.86); break;
+      case 'ash': c.setRGB(0.86, 0.86, 0.88); break;
+      case 'autumn': c.setRGB(1.06, 0.92, 0.74); break;
       default: break;
     }
     return c;

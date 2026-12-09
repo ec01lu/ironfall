@@ -40,6 +40,13 @@ const FALLBACK_BIOME: Partial<Record<BiomeId, ResourceKind[]>> = {
   rock: ['boulder', 'metal', 'sulfur'],
   sand: ['boulder', 'hemp'],
   coast: ['hemp', 'berry', 'boulder'],
+  // The late biomes: every one stays harvestable even without a region.
+  tundra: ['boulder', 'metal', 'hemp'],
+  badlands: ['boulder', 'sulfur', 'metal'],
+  marsh: ['hemp', 'berry', 'tree'],
+  ash: ['sulfur', 'metal', 'boulder'],
+  autumn: ['tree', 'berry', 'hemp'],
+  water: [],
 };
 
 const DEFAULTS: Required<ScatterOptions> = {

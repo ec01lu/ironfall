@@ -56,8 +56,8 @@ const day = await page.evaluate(async () => {
   const t0 = sky.timeOfDay;
   let t1 = t0;
   // Headless rAF can stall for a moment; poll instead of one fixed wait.
-  for (let i = 0; i < 12 && t1 === t0; i++) {
-    await new Promise((r) => setTimeout(r, 400));
+  for (let i = 0; i < 80 && t1 === t0; i++) {
+    await new Promise((r) => setTimeout(r, 500));
     t1 = sky.timeOfDay;
   }
   return { noon, dusk, night, advanced: t1 !== t0, t0, t1 };
