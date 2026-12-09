@@ -16,8 +16,8 @@ Open http://localhost:5173. Production build: `npm run build && npm run preview`
 
 ## The open world
 
-Kilo Valley is one persistent map. The forward operating base is home; the other monuments host
-the activities:
+One persistent seeded island, about 4.8 km across, with 17 monuments. The forward operating base
+is home; five monuments host the activities:
 
 | Monument | Activity |
 | --- | --- |
@@ -27,12 +27,19 @@ the activities:
 | Village Depot | Scavenge — loot, stash and hard-to-see hostiles |
 | Ridge Relay | Defense — hold the relay against escalating waves |
 
+Twelve more - lighthouse, gas station, supermarket, junkyard, mining outpost, satellite dish,
+warehouse, harbor, airfield, power plant, water treatment and military tunnel - are scavenge and
+garrison sites, discovered by walking the island. Terrain streams in 128 m chunks with four LOD
+levels; monuments, garrisons and resources stream by distance around the player.
+
 - **Start:** .44 Magnum, bare hands, 18 rounds. There is no deploy screen, no mission select
   and no loadout choice: the menu drops you straight into the world.
 - **Scavenging:** weapons, ammo and equipment come from enemy drops, caches and the world.
   A pickup goes into the bag; the six-slot quick bar is assigned from the inventory panel.
 - **Threat:** dormant garrisons wake per monument, and a 60 m radar plus compass notches show
-  nearby hostiles. `M` opens the full monument map with every activity, flag and hostile.
+  nearby hostiles. `M` opens the full island map with every monument, activity, flag and hostile.
+- **Day and night** run on one continuous cycle (sunrise 0.25, noon 0.5, sunset 0.75) driving the
+  sun, moon, sky, fog and exposure; the flashlight matters at night.
 - **Survival:** hunger, thirst, crafting, building, vehicles, an AI squad, downed/revive and
   suppression are all in the same session.
 - **Threat level** scales enemy HP, damage, accuracy and fire rate as monuments fall.
@@ -79,8 +86,10 @@ the activities:
 - **Survival and building** — bare-hands gathering, crafting, foundations, walls, campfires,
   sleeping bags, sandbag barricades, a workbench, drivable vehicles, hunger/thirst and
   downed/revive.
-- **Performance** — instanced vegetation, merged static geometry, per-monument enemy
-  activation, distance culling and a capped pixel ratio.
+- **Performance** — streamed terrain chunks merged per LOD (8 terrain draw calls), instanced and
+  pooled props, merged static geometry, per-monument enemy activation, distance culling and a
+  capped pixel ratio. A headless run measures ~117 draw calls and ~242k triangles at spawn,
+  against 384 calls and 426k triangles for the old single valley.
 
 ## Hosting
 
