@@ -266,16 +266,20 @@ async function setupScenario(name) {
     await wait(1500);
     meta = { centre: [Math.round(cx), Math.round(cz)], monumentsNearBest: bestNear.length, monumentsInView: list.filter((o) => Math.hypot(o.x - cx, o.z - cz) <= 360).length };
   } else if (name === 'combat') {
-    const s = g.world.spawn();
-    g.debug.teleport(s.x, s.z, 0.3, 0);
+    // Open ground away from any monument, so the fight's cost is the enemies
+    // and effects themselves - not an unrelated garrison waking up behind us.
+    const spot = findSpot(['scrub', 'sand', 'rock']);
+    g.debug.teleport(spot.x, spot.z, 0.3, 0);
     await settle();
     g.player.health = 100000;
     g.debug.ammoFill();
     g.debug.equip('rifle');
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2;
+    // A heavy but realistic fight: a full garrison plus reinforcements. The
+    // world cap is 24 garrison soldiers, but one monument fields at most ~8.
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
       const r = 14 + (i % 6) * 6;
-      const e = g.debug.spawnTarget(s.x + Math.cos(a) * r, s.z + Math.sin(a) * r, ['grunt', 'marksman', 'heavy'][i % 3]);
+      const e = g.debug.spawnTarget(spot.x + Math.cos(a) * r, spot.z + Math.sin(a) * r, ['grunt', 'marksman', 'heavy'][i % 3]);
       e.dormant = false;
     }
     await wait(1500);
@@ -286,7 +290,9 @@ async function setupScenario(name) {
       g.debug.fire(true);
       setTimeout(() => g.debug.fire(false), 140);
     }, 380);
-    meta = { enemies: g.enemies.length };
+    let enemyMeshes = 0;
+    for (const e of g.enemies) e.group.traverse((o) => { if (o.isMesh) enemyMeshes++; });
+    meta = { enemies: g.enemies.length, enemyMeshes };
   } else if (name === 'fast-travel') {
     const s = g.world.spawn();
     g.debug.teleport(s.x, s.z, 0.3, 0);
@@ -331,6 +337,7 @@ function checkScenario(snapshot, budget) {
     { key: 'heapMB', label: 'heap', value: snapshot.heapMB, limit: budget.heapMB },
     { key: 'updateP50Ms', label: 'update p50', value: snapshot.updateMs.p50, limit: budget.updateP50Ms },
     { key: 'updateP95Ms', label: 'update p95', value: snapshot.updateMs.p95, limit: budget.updateP95Ms },
+    { key: 'updateMaxMs', label: 'update max', value: snapshot.updateMs.max, limit: budget.updateMaxMs },
   ];
   return checks
     .filter((c) => typeof c.limit === 'number')
