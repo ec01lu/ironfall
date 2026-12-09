@@ -512,4 +512,9 @@ export class BuildingSystem {
   private groundSlope(x: number, z: number) {
     return this.world.slopeAt(x, z);
   }
+
+  /** True when a placed campfire sits within radius of a point. */
+  nearCampfire(pos: { x: number; z: number }, radius = 5) {
+    return this.pieces.some((p) => p.type === 'campfire' && Math.hypot(p.x - pos.x, p.z - pos.z) < radius);
+  }
 }

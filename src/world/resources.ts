@@ -7,7 +7,7 @@ import { Heightfield, LOCATIONS } from '../world/heightfield';
 import { ChunkInfo, createWorldApi, ResourceKind, WorldApi } from './api';
 import { ScatterPlanner, ScatterSeed } from '../survival/scatter';
 
-export type NodeType = 'tree' | 'boulder' | 'metal' | 'sulfur' | 'hemp' | 'berry';
+export type NodeType = 'tree' | 'boulder' | 'metal' | 'sulfur' | 'hemp' | 'berry' | 'barrel' | 'crate';
 
 export interface NodeYield {
   id: ItemId;
@@ -50,6 +50,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 /** Seconds until a harvested node grows back, by node type. */
 function respawnDelay(type: NodeType) {
+  if (type === 'crate') return 420;
+  if (type === 'barrel') return 320;
   return type === 'berry' ? 100 : type === 'hemp' ? 150 : type === 'tree' ? 240 : 300;
 }
 
@@ -172,6 +174,41 @@ function makeBerry() {
   return mergeParts(parts);
 }
 
+function makeBarrel() {
+  const parts: { geo: THREE.BufferGeometry; color: string }[] = [];
+  const body = new THREE.CylinderGeometry(0.38, 0.38, 1.05, 8);
+  body.translate(0, 0.52, 0);
+  parts.push({ geo: body, color: '#7a4a30' });
+  for (const y of [0.16, 0.52, 0.88]) {
+    const band = new THREE.CylinderGeometry(0.405, 0.405, 0.07, 8);
+    band.translate(0, y, 0);
+    parts.push({ geo: band, color: '#4a3428' });
+  }
+  const lid = new THREE.CylinderGeometry(0.35, 0.35, 0.04, 8);
+  lid.translate(0, 1.05, 0);
+  parts.push({ geo: lid, color: '#5c4030' });
+  return mergeParts(parts);
+}
+
+function makeCrate() {
+  const parts: { geo: THREE.BufferGeometry; color: string }[] = [];
+  const body = new THREE.BoxGeometry(0.95, 0.8, 0.95);
+  body.translate(0, 0.4, 0);
+  parts.push({ geo: body, color: '#5a6242' });
+  for (const [w, h, d, x, y, z] of [
+    [1.02, 0.1, 1.02, 0, 0.06, 0], [1.02, 0.1, 1.02, 0, 0.74, 0],
+    [0.1, 0.86, 1.02, -0.46, 0.4, 0], [0.1, 0.86, 1.02, 0.46, 0.4, 0],
+  ] as const) {
+    const edge = new THREE.BoxGeometry(w, h, d);
+    edge.translate(x, y, z);
+    parts.push({ geo: edge, color: '#3e442e' });
+  }
+  const mark = new THREE.BoxGeometry(0.18, 0.18, 1.0);
+  mark.translate(0, 0.42, 0);
+  parts.push({ geo: mark, color: '#c9a23a' });
+  return mergeParts(parts);
+}
+
 export class ResourceField {
   nodes: NodeBase[] = [];
   private nextId = 1;
@@ -255,6 +292,8 @@ export class ResourceField {
     this.makeInst('sulfur', makeBoulder('sulfur'), 220);
     this.makeInst('hemp', makeHemp(), 300, false);
     this.makeInst('berry', makeBerry(), 260, false);
+    this.makeInst('barrel', makeBarrel(), 90);
+    this.makeInst('crate', makeCrate(), 40);
     const stump = new THREE.InstancedMesh(
       makeStump(),
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
@@ -294,14 +333,18 @@ export class ResourceField {
     if (this.chunks.has(key)) return;
     const seeds = this.planner.nodesForChunk(c);
     const list: NodeBase[] = [];
-    for (const seed of seeds) {
-      const node = this.nodeFor(seed);
-      if (!node) continue;
+    const materialize = (node: NodeBase | null) => {
+      if (!node) return;
       if (c.lod <= 0) {
         if (!node.collider) node.collider = this.addCollider(node);
         else node.collider.enabled = true;
       }
       list.push(node);
+    };
+    for (const seed of seeds) materialize(this.nodeFor(seed));
+    // Rust's road loop: barrels and the odd military crate between monuments.
+    for (const loot of this.planner.roadLootForChunk(c)) {
+      materialize(this.nodeFor({ key: loot.key, kind: loot.type, x: loot.x, z: loot.z, scale: loot.scale, rot: loot.rot }));
     }
     this.chunks.set(key, list);
     this.touch();
@@ -355,6 +398,8 @@ export class ResourceField {
   }
 
   private addCollider(n: NodeBase) {
+    if (n.type === 'barrel') return this.collision.addCyl(n.x, n.z, 0.42 * n.scale, n.y, n.y + 1.1 * n.scale, 'metal', 'barrel');
+    if (n.type === 'crate') return this.collision.addCyl(n.x, n.z, 0.62 * n.scale, n.y, n.y + 0.9 * n.scale, 'metal', 'crate');
     if (n.type === 'tree') return this.collision.addCyl(n.x, n.z, 0.3 * n.scale, n.y, n.y + 3.4 * n.scale, 'wood', 'tree');
     if (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur') {
       return this.collision.addCyl(n.x, n.z, 0.85 * n.scale, n.y, n.y + 0.95 * n.scale, 'stone', 'rock');
@@ -377,11 +422,13 @@ export class ResourceField {
   }
 
   private maxHpFor(type: NodeType) {
+    if (type === 'barrel') return 45;
+    if (type === 'crate') return 80;
     return type === 'tree' ? 110 : type === 'boulder' ? 130 : type === 'metal' || type === 'sulfur' ? 150 : type === 'hemp' ? 45 : 25;
   }
 
   /** Get or create the node for a scatter seed, restoring any saved state. */
-  private nodeFor(seed: ScatterSeed): NodeBase | null {
+  private nodeFor(seed: { key: string; kind: NodeType; x: number; z: number; scale: number; rot: number }): NodeBase | null {
     const cached = this.cache.get(seed.key);
     if (cached) return cached;
     const maxHp = this.maxHpFor(seed.kind);
@@ -515,9 +562,9 @@ export class ResourceField {
     let bestT = maxDist;
     for (const n of this.nodes) {
       if (n.dead) continue;
-      const height = n.type === 'tree' ? 4.2 * n.scale : n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur' ? 1.1 * n.scale : 0.9;
+      const height = n.type === 'tree' ? 4.2 * n.scale : n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur' ? 1.1 * n.scale : n.type === 'barrel' ? 1.1 : n.type === 'crate' ? 0.85 : 0.9;
       const y0 = n.y - 0.25, y1 = n.y + height + 0.35;
-      const rad = n.type === 'tree' ? 0.42 : (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur') ? 1.0 * n.scale : 0.55;
+      const rad = n.type === 'tree' ? 0.42 : (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur') ? 1.0 * n.scale : n.type === 'barrel' ? 0.48 * n.scale : n.type === 'crate' ? 0.68 * n.scale : 0.55;
       const ox = origin.x - n.x, oz = origin.z - n.z;
       const a = dir.x * dir.x + dir.z * dir.z;
       let hEnter = -Infinity;
@@ -577,6 +624,17 @@ export class ResourceField {
       else if (tool === 'rock') { damage = 16; yields = [{ id: ore, count: 3 }, { id: 'stone', count: 2 }]; }
       else if (tool === 'hands') { damage = 8; yields = [{ id: ore, count: 1 }, { id: 'stone', count: 1 }]; }
       else { damage = 5; yields = [{ id: ore, count: 1 }]; }
+    } else if (node.type === 'barrel') {
+      damage = tool === 'hands' ? 12 : 26;
+      yields = [{ id: 'scrap', count: 2 + Math.floor(Math.random() * 3) }];
+      if (Math.random() < 0.7) yields.push({ id: Math.random() < 0.5 ? 'ammo9' : 'ammo556', count: 6 + Math.floor(Math.random() * 9) });
+      if (Math.random() < 0.25) yields.push({ id: 'wood', count: 4 });
+    } else if (node.type === 'crate') {
+      damage = tool === 'hands' ? 9 : 24;
+      yields = [{ id: 'scrap', count: 4 + Math.floor(Math.random() * 5) }, { id: 'ammo556', count: 15 + Math.floor(Math.random() * 16) }];
+      if (Math.random() < 0.3) yields.push({ id: 'medkit', count: 1 });
+      else if (Math.random() < 0.4) yields.push({ id: 'bandage', count: 1 });
+      if (Math.random() < 0.35) yields.push({ id: 'ration', count: 1 });
     } else if (node.type === 'hemp') {
       damage = 22;
       yields = [{ id: 'cloth', count: 8 + Math.floor(Math.random() * 4) }];

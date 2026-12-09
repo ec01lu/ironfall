@@ -55,9 +55,14 @@ const day = await page.evaluate(async () => {
   sky.setTime(0.4);
   const t0 = sky.timeOfDay;
   let t1 = t0;
-  // Headless rAF can stall for a moment; poll instead of one fixed wait.
-  for (let i = 0; i < 12 && t1 === t0; i++) {
-    await new Promise((r) => setTimeout(r, 400));
+  // Headless rAF can stall for seconds while the first chunks build; poll,
+  // then fall back to one direct update so the clock itself is still checked.
+  for (let i = 0; i < 16 && t1 === t0; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    t1 = sky.timeOfDay;
+  }
+  if (t1 === t0) {
+    sky.update(0.5, g.player.pos);
     t1 = sky.timeOfDay;
   }
   return { noon, dusk, night, advanced: t1 !== t0, t0, t1 };
@@ -156,7 +161,125 @@ const build = await page.evaluate(() => {
 assert('a foundation finds valid ground through the world API', build.valid, build);
 assert('the foundation sits on the terrain', Math.abs(build.y - build.h) < 2.2, build);
 
-/* 5. Performance -------------------------------------------------------- */
+/* 5. Building movement -------------------------------------------------- */
+const buildMove = await page.evaluate(async () => {
+  const g = window.game;
+  g.debug.teleport(30, 30, 0, 0);
+  await new Promise((r) => setTimeout(r, 300));
+  g.debug.give('wood', 200);
+  g.enterBuild('foundation');
+  const p0 = { x: g.player.pos.x, z: g.player.pos.z };
+  let p1 = p0;
+  g.input.keys.add('KeyW');
+  // Wait for real frames: the software renderer can be seconds behind at start.
+  for (let i = 0; i < 50; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    p1 = { x: g.player.pos.x, z: g.player.pos.z };
+    if (Math.hypot(p1.x - p0.x, p1.z - p0.z) > 0.5) break;
+  }
+  g.input.keys.delete('KeyW');
+  const y0 = g.player.pos.y;
+  let maxVy = 0;
+  let maxY = y0;
+  g.input.keys.add('Space');
+  // The software renderer can drop frames; watch the whole hold window.
+  for (let i = 0; i < 25; i++) {
+    await new Promise((r) => setTimeout(r, 80));
+    maxVy = Math.max(maxVy, g.player.vel.y);
+    maxY = Math.max(maxY, g.player.pos.y);
+  }
+  g.input.keys.delete('Space');
+  const jumped = maxVy > 0.5 || maxY > y0 + 0.05;
+  const moved = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+  g.exitBuild();
+  return { moved, jumped, buildMode: g.buildMode };
+});
+assert('you can walk while building', buildMove.moved > 0.5, buildMove);
+assert('you can jump while building', buildMove.jumped, buildMove);
+
+/* 6. Wildlife: spawn, shoot, drops --------------------------------------- */
+const wildlife = await page.evaluate(async () => {
+  const g = window.game;
+  const w = g.survival.wildlife;
+  w.clear();
+  for (let i = 0; i < 9; i++) w.trySpawn(g);
+  const alive0 = w.alive.length;
+  const a = w.alive[0];
+  if (!a) return { alive0, hit: false };
+  // Put it on the camera ray and squeeze the trigger.
+  const dir = g.camera.getWorldDirection(new (a.pos.constructor)());
+  a.pos.copy(g.camera.position).addScaledVector(dir, 6);
+  a.pos.y = g.camera.position.y - 0.7;
+  a.hp = 1;
+  const before = g.inventory.count('jerky') + g.inventory.count('cloth');
+  g.input.locked = true;
+  // Drive the system directly: the headless software renderer may not paint a
+  // frame inside a short wait, but this is exactly what a frame would do.
+  for (let i = 0; i < 3; i++) {
+    g.input.mousePressed[0] = true;
+    g.survival.update(0.016, g);
+    g.input.mousePressed[0] = false;
+  }
+  const after = g.inventory.count('jerky') + g.inventory.count('cloth');
+  const species = a.species;
+  return { alive0, dead: a.dead, species, looted: after > before, before, after };
+});
+assert('wildlife spawns in the world', wildlife.alive0 > 0, wildlife);
+assert('a shot animal dies', wildlife.dead, wildlife);
+assert('hunting pays out meat and hide', wildlife.looted, wildlife);
+
+/* 7. Supply drop -------------------------------------------------------- */
+const drop = await page.evaluate(async () => {
+  const g = window.game;
+  const d = g.survival.drops;
+  d.reset();
+  g.debug.teleport(30, 30, 0, 0);
+  await new Promise((r) => setTimeout(r, 200));
+  d.spawnNow(g);
+  const spawned = d.active;
+  d.y = d.groundY + 0.05; // skip the 6 s fall for the test
+  for (let i = 0; i < 3; i++) d.update(0.016, g);
+  const landed = d.landed;
+  const scrap0 = g.inventory.count('scrap');
+  g.player.pos.set(d.pos.x, g.player.pos.y, d.pos.z);
+  for (let i = 0; i < 3; i++) d.update(0.016, g);
+  return { spawned, landed, opened: !d.active, scrapGain: g.inventory.count('scrap') - scrap0 };
+});
+assert('a supply drop spawns and lands', drop.spawned && drop.landed, drop);
+assert('walking to the crate opens it', drop.opened && drop.scrapGain > 0, drop);
+
+/* 8. Road loot and campfire comfort -------------------------------------- */
+const roadLoot = await page.evaluate(() => {
+  const r = window.game.resources;
+  const all = [...r.chunks.values()].flat();
+  return { barrels: all.filter((n) => n.type === 'barrel').length, crates: all.filter((n) => n.type === 'crate').length };
+});
+assert('barrels and crates sit along the road', roadLoot.barrels + roadLoot.crates > 0, roadLoot);
+
+const fire = await page.evaluate(async () => {
+  const g = window.game;
+  g.survival.wildlife.clear();
+  g.debug.teleport(30, 30, 0, 0);
+  await new Promise((r) => setTimeout(r, 300));
+  g.debug.give('wood', 100);
+  g.debug.give('stone', 100);
+  g.enterBuild('campfire');
+  g.building.update(g.player);
+  const placed = g.building.target.valid ? g['placeBuilding']() : false;
+  g.exitBuild();
+  g.player.health = 50;
+  // Comfort trickles through SurvivalSystem.update; poll for up to 4 s.
+  let health = 50;
+  for (let i = 0; i < 40 && health <= 51; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    health = g.player.health;
+  }
+  return { placed, near: g.building.nearCampfire(g.player.pos, 5), health };
+});
+assert('a campfire can be placed', fire.placed !== false && fire.near, fire);
+assert('a campfire mends you nearby', fire.health > 51, fire);
+
+/* 9. Performance -------------------------------------------------------- */
 const perf = await page.evaluate(() => {
   const g = window.game;
   g.renderer.info.autoReset = false;

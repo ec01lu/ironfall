@@ -17,6 +17,7 @@ import { buildTerrain, TerrainStreamer } from './world/terrain';
 import { Sky } from './world/sky';
 import { Level } from './world/outpost';
 import { ResourceField } from './world/resources';
+import { SurvivalSystem } from './survival/survival'; // survival-hook: wildlife, drops, campfire comfort
 import {
   ACTIVITIES, ActivityId, ActivityState, ActivityStates, activitiesComplete, activityById,
   freshActivities, MONUMENTS, MonumentDef, setMonumentLayout, setWorldMonuments,
@@ -142,6 +143,7 @@ export class Game {
   sky!: Sky;
   level!: Level;
   resources!: ResourceField;
+  survival!: SurvivalSystem; // survival-hook
   building!: BuildingSystem;
   player!: Player;
   viewmodel!: ViewModel;
@@ -374,6 +376,7 @@ export class Game {
     this.hud.setLoading(0.78, 'PREPARING FIELD KIT');
     await frameWait();
     this.building = new BuildingSystem(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world); // survival-hook: shared world for ground
+    this.survival = new SurvivalSystem(this.scene); // survival-hook: wildlife and supply drops
     this.player = new Player(this.hf, this.collision, this.camera);
     this.player.spawn(LOCATIONS.spawn.x + 2, LOCATIONS.spawn.z + 10, 0.09);
     this.effects = new Effects(this.scene, () => this.player.camera.position);
@@ -3176,8 +3179,8 @@ export class Game {
       }
       this.player.fov = targetFov;
 
-      // Movement (blocked while building).
-      this.player.update(dt, this.input, !this.buildMode && !this.paused, this.downed ? 0.32 : 1);
+      // Movement: building no longer freezes you in place; the ghost follows.
+      this.player.update(dt, this.input, !this.paused, this.downed ? 0.32 : 1); // survival-hook: move while building
       this.camera.updateMatrixWorld();
 
       // Weapons (a downed player cannot use any).
@@ -3222,6 +3225,7 @@ export class Game {
     this.updateBullets(dt);
     this.updateEnemyTracers(dt);
     this.resources.update(dt, this.player.pos); // survival-hook: follow the player for streaming
+    this.survival.update(dt, this); // survival-hook: wildlife, drops, campfire comfort
     this.level.update(dt);
     this.building.updateAnim(dt);
     this.sky.update(dt, this.player.pos);
