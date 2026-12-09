@@ -71,6 +71,48 @@ assert('all monuments stand on dry world ground', layout.inside && layout.dry, {
 assert('the five mission places are still on the board', layout.missionPlaces.length === 5, layout.missionPlaces);
 assert('the FOB stands at the player spawn', layout.homeDistance < 1, layout.homeDistance);
 
+// ---- 2b. the ten new landmarks -----------------------------------------
+const LANDMARK_KINDS = ['tide-rig', 'crash-site', 'salt-mine', 'signal-garden', 'quarry-fort', 'grave-ferry', 'firewatch', 'sawmill', 'sub-pen', 'dead-eye'];
+const landmarks = await page.evaluate((kinds) => {
+  const g = window.game;
+  const markers = g.monuments.layout();
+  return kinds.map((k) => {
+    const m = g.monuments.byKind(k);
+    if (!m) return { kind: k, missing: true };
+    const marker = markers.find((x) => x.kind === k);
+    return {
+      kind: k,
+      site: m.site.id,
+      x: Math.round(m.x),
+      z: Math.round(m.z),
+      dry: !g.world.isWater(m.x, m.z),
+      loot: m.loot.length,
+      garrison: m.garrisonRemaining,
+      marker: !!marker && marker.name === m.def.name && marker.short === m.def.short && marker.radius === m.radius,
+    };
+  });
+}, LANDMARK_KINDS);
+assert('all ten landmarks are placed', landmarks.every((l) => !l.missing), landmarks.filter((l) => l.missing).map((l) => l.kind));
+assert('every landmark claimed a world site', landmarks.every((l) => typeof l.site === 'string' && l.site.length > 0), landmarks.map((l) => `${l.kind}@${l.site}`));
+assert('every landmark stands on dry world ground', landmarks.every((l) => l.dry), landmarks.filter((l) => !l.dry).map((l) => l.kind));
+assert('every landmark has loot and a garrison', landmarks.every((l) => l.loot > 0 && l.garrison > 0), landmarks.map((l) => `${l.kind}:${l.loot}l/${l.garrison}e`));
+assert('every landmark is on the map marker list', landmarks.every((l) => l.marker), landmarks.filter((l) => !l.marker).map((l) => l.kind));
+
+// ---- 2c. a landmark streams by distance like the rest ------------------
+const landmarkStream = await page.evaluate(async () => {
+  const g = window.game;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const m = g.monuments.byKind('firewatch');
+  g.player.spawn(m.x + 4, m.z + 4, 0);
+  for (let i = 0; i < 150 && !m.active; i++) await wait(100);
+  const near = { active: m.active, spawned: m.spawned.length, discovered: m.discovered };
+  g.player.spawn(24, 30, 0);
+  for (let i = 0; i < 150 && m.active; i++) await wait(100);
+  return { near, away: { active: m.active, spawned: m.spawned.length } };
+});
+assert('a landmark wakes its garrison when approached', landmarkStream.near.active && landmarkStream.near.spawned > 0, landmarkStream.near);
+assert('a landmark sleeps again when left', landmarkStream.away.active === false && landmarkStream.away.spawned === 0, landmarkStream.away);
+
 // ---- 3. distance streaming ----------------------------------------------
 const streaming = await page.evaluate(async () => {
   const g = window.game;
@@ -80,10 +122,10 @@ const streaming = await page.evaluate(async () => {
   const before = { active: far.active, spawned: far.spawned.length, dist: Math.hypot(far.x - g.player.pos.x, far.z - g.player.pos.z) };
   g.player.spawn(far.x + 4, far.z + 4, 0);
   // Stream in: poll instead of a fixed wait, software rendering is slow.
-  for (let i = 0; i < 60 && !far.active; i++) await wait(100);
+  for (let i = 0; i < 150 && !far.active; i++) await wait(100);
   const near = { active: far.active, spawned: far.spawned.length, discovered: far.discovered };
   g.player.spawn(24, 30, 0);
-  for (let i = 0; i < 60 && far.active; i++) await wait(100);
+  for (let i = 0; i < 150 && far.active; i++) await wait(100);
   const away = { active: far.active, spawned: far.spawned.length };
   return { before, near, away, activateRadius: g.monuments.constructor.ACTIVATE_RADIUS };
 });
@@ -132,10 +174,10 @@ const cleared = await page.evaluate(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const far = g.monuments.byKind('warehouse');
   g.player.spawn(far.x + 4, far.z + 4, 0);
-  for (let i = 0; i < 60 && !far.active; i++) await wait(100);
+  for (let i = 0; i < 150 && !far.active; i++) await wait(100);
   const spawned = far.spawned.length;
   g.debug.killAll();
-  for (let i = 0; i < 80 && !far.cleared; i++) await wait(100);
+  for (let i = 0; i < 150 && !far.cleared; i++) await wait(100);
   return { spawned, cleared: far.cleared, remaining: far.garrisonRemaining };
 });
 assert('wiping a garrison clears the monument', cleared.spawned > 0 && cleared.cleared && cleared.remaining === 0, cleared);

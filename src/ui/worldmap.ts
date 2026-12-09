@@ -1,4 +1,4 @@
-import { ACTIVITIES, ActivityId, ActivityStates, MONUMENTS, MonumentDef, activityById } from '../world/monuments';
+import { ACTIVITIES, ActivityId, ActivityStates, MONUMENTS, MonumentDef, WORLD_MONUMENTS, activityById } from '../world/monuments';
 export interface WorldMapData {
   /** Half extent of the world in metres; the map scales to it. */
   extent: number;
@@ -183,6 +183,27 @@ export class WorldMap {
       ctx.font = '9px ui-monospace, monospace';
       ctx.fillText(m.short, x, y + 18);
       this.boxes.push({ m, x, y, r: Math.max(12, r) });
+    }
+
+    // landmarks-hook (LANDMARKS lane): the open-world monuments that carry no
+    // activity are small dots, so new landmarks are visible on the map without
+    // touching the activity board above. Remove if the board learns to list them.
+    for (const m of WORLD_MONUMENTS) {
+      if (m.activity) continue;
+      const lx = sx(m.x);
+      const ly = sy(m.z);
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = '#8a8f7a';
+      ctx.beginPath();
+      ctx.arc(lx, ly, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = 'rgba(200,198,180,0.8)';
+      ctx.font = '8px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(m.short, lx, ly + 11);
+      ctx.globalAlpha = 1;
     }
 
     // Hostiles: red dots with a faint bloom.

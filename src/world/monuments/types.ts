@@ -42,7 +42,18 @@ export type MonumentKind =
   | 'airfield'
   | 'power-plant'
   | 'water-treatment'
-  | 'military-tunnel';
+  | 'military-tunnel'
+  // Landmarks: original monuments mixing several games' ideas (landmarks.ts).
+  | 'tide-rig'
+  | 'crash-site'
+  | 'salt-mine'
+  | 'signal-garden'
+  | 'quarry-fort'
+  | 'grave-ferry'
+  | 'firewatch'
+  | 'sawmill'
+  | 'sub-pen'
+  | 'dead-eye';
 
 export type MonumentTier = 'home' | 'small' | 'medium' | 'large';
 
