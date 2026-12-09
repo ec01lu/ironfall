@@ -19,9 +19,10 @@ import { Level } from './world/outpost';
 import { ResourceField } from './world/resources';
 import {
   ACTIVITIES, ActivityId, ActivityState, ActivityStates, activitiesComplete, activityById,
-  freshActivities, MONUMENTS, MonumentDef,
+  freshActivities, MONUMENTS, MonumentDef, setMonumentLayout, setWorldMonuments,
 } from './world/monuments';
-import { CaptureNetwork, CaptureSave, CAPTURE_TICKETS, NIGHT_RAID_FLAGS } from './world/capture';
+import { CaptureNetwork, CaptureSave, CAPTURE_TICKETS, conquestFlags } from './world/capture';
+import { MISSION_MONUMENTS, MonumentEvent, MonumentInstance, MonumentLoot, MonumentManager, MonumentSave } from './world/monuments/index';
 
 import { Player } from './entities/player';
 import { Arsenal, Weapon, WeaponId, WEAPONS } from './entities/weapon';
@@ -160,6 +161,9 @@ export class Game {
   private readonly SELF_REPAIR_TIME = 4;
   /** Conquest flags for assault deployments (null in the other modes). */
   private capture: CaptureNetwork | null = null;
+  /** The monument layer built on the shared world contract. */
+  monuments!: MonumentManager<Enemy>;
+  private monumentSave: MonumentSave | null = null;
   lootBags: LootBag[] = [];
   crates: LootCrate[] = [];
   vehicles: Vehicle[] = [];
@@ -603,6 +607,7 @@ export class Game {
     const spawn = this.world.spawn();
     this.player.spawn(spawn.x, spawn.z, 0.3);
     this.player.health = 100;
+    this.setupMonuments();
     this.spawnGarrison();
     this.createLootCrates();
     this.setupCapture();
@@ -623,6 +628,7 @@ export class Game {
   }
 
   private startNewCore(primary?: WeaponId, secondary?: WeaponId) {
+    this.monumentSave = null;
     this.resetWorld();
     if (primary) this.grantWeapon(primary, true);
     if (secondary) this.grantWeapon(secondary, false);
@@ -689,6 +695,7 @@ export class Game {
         windAngle: this.windAngle,
         windStrength: this.windStrength,
         cap: this.capture ? this.capture.serialize() : null,
+        monuments: this.monuments ? this.monuments.serialize() : null,
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
     } catch {
@@ -714,6 +721,7 @@ export class Game {
       return;
     }
     this.audio.init();
+    this.monumentSave = data.monuments ?? null;
     this.resetWorld();
     this.inventory.load(data.inv ?? []);
     this.inventory.onChange = () => this.syncHudNow();
@@ -1325,6 +1333,8 @@ export class Game {
       if (c.opened) continue;
       consider('crate', c.x, c.z, `LOOT <b>${c.label}</b>`, c.id, 3.0);
     }
+    const monumentLoot = this.monuments?.nearestLoot(p);
+    if (monumentLoot) consider('monument-loot', monumentLoot.loot.x, monumentLoot.loot.z, `LOOT <b>${monumentLoot.loot.label}</b>`, monumentLoot.loot.id, 2.8);
     for (const b of this.lootBags) {
       const extra = b.weapon ? ` · ${WEAPONS[b.weapon].name}` : '';
       consider('bag', b.x, b.z, `RECOVER <b>HOSTILE KIT</b>${extra}`, undefined, 2.8);
@@ -1380,6 +1390,9 @@ export class Game {
       this.installFuelCell();
     } else if (hit.kind === 'activity') {
       this.startActivity(hit.id as ActivityId);
+    } else if (hit.kind === 'monument-loot') {
+      const ml = this.monuments.nearestLoot(this.player.pos);
+      if (ml) this.monuments.openLoot(ml.monument, ml.loot);
     } else if (hit.kind === 'water') {
       this.drinkFromSource();
     } else if (hit.kind === 'bench') {
@@ -2240,57 +2253,82 @@ export class Game {
     for (const e of this.enemies) if (!e.dead) e.setThreat(t);
   }
 
+  /**
+   * Build the monument layer for this run: sites claimed from the world,
+   * low-poly footprints, distance-streamed garrisons. The mission board keeps
+   * only the monuments that host an activity; the rest are discovered by
+   * walking the world.
+   */
+  private setupMonuments() {
+    this.monuments?.dispose();
+    this.monuments = new MonumentManager<Enemy>(this.world, this.scene, this.collision, {
+      spawnEnemy: (x, z, type) => this.spawnEnemyAt(x, z, type, undefined, false),
+      despawnEnemy: (e) => {
+        if (!e.removed) e.dispose(this.scene);
+        this.enemies = this.enemies.filter((k) => k !== e);
+      },
+      isEnemyDead: (e) => e.dead,
+      shouldHold: (m) => !!m.def.activity && this.activities[m.def.activity] === 'active',
+      onEvent: (ev) => this.onMonumentEvent(ev),
+      onLoot: (m, loot) => this.onMonumentLoot(m, loot),
+      ground: this.hf,
+      spawn: this.world.spawn(),
+      save: this.monumentSave,
+      skipMissionProps: true,
+    });
+    const all = this.monuments.layout();
+    setWorldMonuments(all);
+    // The mission board keeps exactly the five legacy places; the rest of the
+    // world's monuments are discovered on foot and listed in WORLD_MONUMENTS.
+    setMonumentLayout(all.filter((m) => (MISSION_MONUMENTS as string[]).includes(m.kind)));
+    this.monumentSave = null;
+  }
+
+  private onMonumentEvent(ev: MonumentEvent) {
+    if (ev.type === 'cleared') {
+      this.score += 120;
+      this.hud.toast(`${ev.monument.def.name} CLEARED +120`, 'good');
+    } else if (ev.type === 'enter' && !ev.monument.def.activity && !ev.monument.cleared) {
+      this.hud.toast(ev.monument.def.name, '');
+    }
+  }
+
+  private onMonumentLoot(m: MonumentInstance, loot: MonumentLoot) {
+    const grants: Record<string, { id: ItemId; count: number }[]> = {
+      crate: [{ id: 'ammo9', count: 24 }, { id: 'bandage', count: 1 }, { id: 'scrap', count: 4 }],
+      toolbox: [{ id: 'scrap', count: 8 }, { id: 'wood', count: 20 }, { id: 'ammo9', count: 12 }],
+      military: [{ id: 'ammo556', count: 30 }, { id: 'medkit', count: 1 }, { id: 'scrap', count: 10 }],
+      medical: [{ id: 'bandage', count: 2 }, { id: 'medkit', count: 1 }, { id: 'cloth', count: 6 }],
+      food: [{ id: 'ration', count: 1 }, { id: 'berry', count: 2 }],
+      fuel: [{ id: 'scrap', count: 6 }, { id: 'cloth', count: 4 }],
+    };
+    for (const g of grants[loot.kind] ?? grants.crate) {
+      const left = this.inventory.add(g.id, g.count);
+      if (left === 0) this.hud.pickup(`+${g.count} ${ITEMS[g.id].short.toUpperCase()}`, 'good');
+    }
+    this.hud.toast(`${loot.label} OPENED`, 'good');
+    this.audio.uiClick();
+    this.syncHudNow();
+    this.save();
+  }
+
   private spawnGarrison(loaded = false) {
-    const cx = LOCATIONS.compound.x, cz = LOCATIONS.compound.z;
-    const hTower = this.hf.height(cx - 29, cz - 22) + 5.58;
-    const hTower2 = this.hf.height(cx + 29, cz - 22) + 5.58;
-    const hRoof = this.hf.height(cx - 12, cz - 14) + 6.67;
-    // Checkpoint.
-    const cp = LOCATIONS.checkpoint;
-    this.spawnEnemyAt(cp.x - 16, cp.z + 10, 'grunt');
-    this.spawnEnemyAt(cp.x + 14, cp.z - 8, 'grunt');
-    this.spawnEnemyAt(cp.x - 4, cp.z - 22, 'grunt', undefined, false);
-    // Compound towers and rooftops.
-    this.spawnEnemyAt(cx - 29, cz - 22, 'marksman', hTower, false, 0.6);
-    this.spawnEnemyAt(cx + 29, cz - 22, 'marksman', hTower2, false, -0.6);
-    this.spawnEnemyAt(cx - 12, cz - 14, 'marksman', hRoof, false, 0.1);
-    // Ground garrison (hibernating until the raid begins).
-    const compoundGuards = [
-      this.spawnEnemyAt(cx + 9, cz + 7, 'grunt'),
-      this.spawnEnemyAt(cx - 17, cz + 3, 'grunt'),
-      this.spawnEnemyAt(cx + 15, cz - 8, 'grunt'),
-      this.spawnEnemyAt(cx + 2, cz - 18, 'heavy'),
-      this.spawnEnemyAt(cx - 20, cz - 12, 'grunt', undefined, false),
-      this.spawnEnemyAt(cx + 22, cz + 14, 'grunt'),
-      this.spawnEnemyAt(cx - 24, cz + 18, 'heavy'),
-      this.spawnEnemyAt(cx + 4, cz - 28, 'marksman'),
-    ];
-    for (const e of compoundGuards) e.dormant = true;
-    // Roaming patrols. Spawn them before the dormancy pass so the campaign
-    // opening is not a live firefight around the FOB.
+    // Monument garrisons are the monuments manager's job now: they stream in
+    // by distance instead of existing all at once. Only roaming patrols are
+    // spawned here, and they keep the valley from feeling empty on the road.
     const fob = LOCATIONS.spawn;
     this.spawnEnemyAt(fob.x + 24, fob.z - 18, 'grunt');
     this.spawnEnemyAt(fob.x + 28, fob.z - 25, 'grunt');
     this.spawnEnemyAt(fob.x + 32, fob.z - 38, 'grunt');
-    this.spawnEnemyAt(cx - 14, cz - 12, 'grunt');
-    this.spawnEnemyAt(cx - 19, cz - 7, 'grunt');
-    this.spawnEnemyAt(cx - 30, cz - 20, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.compound.x - 14, LOCATIONS.compound.z - 12, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.compound.x - 19, LOCATIONS.compound.z - 7, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.compound.x - 30, LOCATIONS.compound.z - 20, 'grunt');
     this.spawnEnemyAt(LOCATIONS.village.x + 10, LOCATIONS.village.z + 6, 'grunt');
     this.spawnEnemyAt(LOCATIONS.ridge.x - 8, LOCATIONS.ridge.z - 10, 'grunt', undefined, false);
-    // Every Conquest flag keeps a garrison so no point falls unopposed. A
-    // flag that already has two hostiles in its ring is left as it is.
-    for (const def of NIGHT_RAID_FLAGS) {
-      const inside = this.enemies.filter((e) => Math.hypot(e.pos.x - def.x, e.pos.z - def.z) <= def.radius).length;
-      for (let i = inside; i < 2; i++) {
-        const a = (i / 2) * Math.PI * 2 + 0.7;
-        this.spawnEnemyAt(def.x + Math.cos(a) * def.radius * 0.45, def.z + Math.sin(a) * def.radius * 0.45, 'grunt');
-      }
-    }
-    // The valley sleeps at insertion. Shooting, walking into them or starting
-    // an activity wakes them; nothing is a live firefight at the FOB.
     for (const e of this.enemies) e.dormant = true;
     if (loaded && this.cellInstalled) {
-      // Outpost already raided: thin the garrison.
+      // Outpost already raided: the monument manager restores it as cleared.
+      const cx = LOCATIONS.compound.x, cz = LOCATIONS.compound.z;
       for (const e of this.enemies) if (Math.hypot(e.pos.x - cx, e.pos.z - cz) < 45) e.dispose(this.scene);
       this.enemies = this.enemies.filter((e) => Math.hypot(e.pos.x - cx, e.pos.z - cz) >= 45);
     }
@@ -2519,7 +2557,7 @@ export class Game {
 
   /** The three Conquest flags live at the checkpoint, the outpost and the village. */
   private setupCapture(saved?: CaptureSave) {
-    this.capture = new CaptureNetwork(this.scene, this.hf, NIGHT_RAID_FLAGS);
+    this.capture = new CaptureNetwork(this.scene, this.hf, conquestFlags());
     this.capture.restore(saved);
     this.capture.setVisible(this.conquestActive);
     if (this.conquestActive) this.assignCaptureObjectives();
@@ -3132,6 +3170,7 @@ export class Game {
 
     // World sim.
     this.terrain.update(this.player.pos);
+    this.monuments.update(dt, this.player.pos);
     this.updateEnemies(dt);
     this.updateSquad(dt);
     this.updateBullets(dt);

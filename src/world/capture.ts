@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Heightfield, LOCATIONS } from './heightfield';
+import { Heightfield } from './heightfield';
+import { MONUMENTS } from './monuments';
 
 export type CaptureOwner = 'player' | 'enemy';
 
@@ -27,11 +28,20 @@ const BLEED_PER_FLAG = 0.7;
 /** Game seconds needed to swing a flag from one end of the bar to the other. */
 const CAPTURE_SECONDS = 10;
 
-/** Conquest flags for Night Raid: the checkpoint, Outpost Kilo and the village. */
+/**
+ * Conquest flags, read from the live monument layout: every monument that
+ * carries flags contributes its own (checkpoint, Outpost Kilo, village depot).
+ * Nothing here is a fixed coordinate any more.
+ */
+export function conquestFlags(): CaptureDef[] {
+  return MONUMENTS.filter((m) => m.flags?.length).flatMap((m) => m.flags!);
+}
+
+/** Kept for the old call sites while the rebuild lands. */
 export const NIGHT_RAID_FLAGS: CaptureDef[] = [
-  { id: 'A', label: 'CHECKPOINT', x: LOCATIONS.checkpoint.x, z: LOCATIONS.checkpoint.z, radius: 18 },
-  { id: 'B', label: 'OUTPOST KILO', x: LOCATIONS.compound.x, z: LOCATIONS.compound.z, radius: 22 },
-  { id: 'C', label: 'VILLAGE DEPOT', x: LOCATIONS.village.x, z: LOCATIONS.village.z, radius: 18 },
+  { id: 'A', label: 'CHECKPOINT', x: 68, z: -8, radius: 18 },
+  { id: 'B', label: 'OUTPOST KILO', x: 0, z: -60, radius: 22 },
+  { id: 'C', label: 'VILLAGE DEPOT', x: 160, z: -48, radius: 18 },
 ];
 
 /**

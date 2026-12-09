@@ -33,8 +33,20 @@ interface BoxOpts {
 
 const V = new THREE.Vector3();
 
+/** Anything that can answer a ground height: Heightfield or the WorldApi. */
+export interface Ground {
+  height(x: number, z: number): number;
+}
+
+/**
+ * Level materials are expensive (they carry generated textures), so every
+ * builder in the session shares one set. Monuments each get their own builder
+ * for culling, without re-generating the same textures a dozen times.
+ */
+let sharedMats: Record<MatKey, THREE.Material> | null = null;
+
 export class LevelBuilder {
-  scene: THREE.Scene;
+  scene: THREE.Object3D;
   collision: CollisionWorld;
   mats: Record<MatKey, THREE.Material> = {} as any;
   sandbagBatch: { pos: THREE.Vector3; rot: THREE.Euler; scale: THREE.Vector3 }[] = [];
@@ -47,10 +59,14 @@ export class LevelBuilder {
   private smoke: { s: THREE.Sprite; phase: number; speed: number; x: number; z: number; y: number; drift: number }[] = [];
   private time = 0;
 
-  constructor(private hf: Heightfield, collision: CollisionWorld, scene: THREE.Scene) {
+  constructor(private hf: Ground, collision: CollisionWorld, scene: THREE.Object3D) {
     this.scene = scene;
     this.collision = collision;
-    this.makeMaterials();
+    if (sharedMats) this.mats = sharedMats;
+    else {
+      this.makeMaterials();
+      sharedMats = this.mats;
+    }
   }
 
   private makeMaterials() {
@@ -86,6 +102,11 @@ export class LevelBuilder {
     return this.hf.height(x, z);
   }
 
+  /** Public ground height, so monument layouts can place props by hand. */
+  groundY(x: number, z: number) {
+    return this.hf.height(x, z);
+  }
+
   box(
     w: number, h: number, d: number, x: number, y: number, z: number,
     matKey: MatKey, o: BoxOpts = {}
@@ -117,6 +138,25 @@ export class LevelBuilder {
   ) {
     const g = this.ground(x, z);
     return this.box(w, h, d, x, g + (o.y ?? 0), z, matKey, o);
+  }
+
+  /** Low-poly cylinder/cone that rides the same merge pass as the boxes. */
+  cyl(
+    rTop: number, rBottom: number, h: number, seg: number, x: number, y: number, z: number,
+    matKey: MatKey, o: BoxOpts & { open?: boolean } = {}
+  ) {
+    const geo = new THREE.CylinderGeometry(rTop, rBottom, h, seg, 1, !!o.open);
+    const m = new THREE.Mesh(geo, this.mats[matKey]);
+    m.position.set(x, y + h / 2, z);
+    if (o.ry) m.rotation.y = o.ry;
+    if (o.rx) m.rotation.x = o.rx;
+    if (o.rz) m.rotation.z = o.rz;
+    m.castShadow = o.cast !== false;
+    m.receiveShadow = o.receive !== false;
+    (o.parent ?? this.scene).add(m);
+    this.batchList.push(m);
+    if (o.collide) this.collision.addCyl(x, z, Math.max(rTop, rBottom), y, y + h, o.mat ?? 'concrete', o.tag);
+    return m;
   }
 
   shadowDecal(x: number, z: number, size: number, opacity = 0.55) {
@@ -720,14 +760,19 @@ export class Level {
   scene: THREE.Scene;
   builder: LevelBuilder;
 
-  constructor(hf: Heightfield, collision: CollisionWorld, scene: THREE.Scene) {
+  constructor(hf: Heightfield, collision: CollisionWorld, scene: THREE.Scene, buildLegacySites = true) {
     this.builder = new LevelBuilder(hf, collision, scene);
-    this.scene = this.builder.scene;
-    this.buildFOB(hf);
-    this.buildCheckpoint(hf);
-    this.buildCompound(hf);
-    this.buildRidge(hf);
-    this.buildVillage(hf);
+    this.scene = scene;
+    // Monuments in the open world are built by the monuments manager; only the
+    // ambient dressing stays here. The legacy valley sites remain available
+    // for the old single-valley smoke tests.
+    if (buildLegacySites) {
+      this.buildFOB(hf);
+      this.buildCheckpoint(hf);
+      this.buildCompound(hf);
+      this.buildRidge(hf);
+      this.buildVillage(hf);
+    }
     this.buildAmbient(hf);
     this.builder.finalize();
   }
