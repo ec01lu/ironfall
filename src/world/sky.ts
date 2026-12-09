@@ -225,7 +225,10 @@ export class Sky {
       this.lastShadowSun.copy(this.sunDir);
       this.shadowMoved = true;
     }
-    this.sun.position.set(px + this.sunDir.x * 170, py + this.sunDir.y * 170 + 40, pz + this.sunDir.z * 170);
+    // After sunset the sun is below the horizon; keep the light above it so
+    // the ground is lit from the sky, not from underneath.
+    const lightY = Math.max(0.12, this.sunDir.y);
+    this.sun.position.set(px + this.sunDir.x * 170, py + lightY * 170 + 40, pz + this.sunDir.z * 170);
     this.sun.target.position.set(px, py, pz);
     this.sun.target.updateMatrixWorld();
   }
