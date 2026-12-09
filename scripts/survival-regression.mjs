@@ -103,6 +103,9 @@ assert('bare hands yield wood', hands.yields.some((y) => y.id === 'wood' && y.co
 const scatter = await page.evaluate(() => {
   const g = window.game;
   const r = g.resources;
+  // Start from a freshly attached world so both reads come from the same
+  // streaming state, then reload it and compare.
+  r.attachWorld(r.world);
   const keys = r.nodes.map((n) => n.key).sort();
   const kinds = {};
   for (const n of r.nodes) kinds[n.type] = (kinds[n.type] || 0) + 1;

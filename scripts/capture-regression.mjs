@@ -157,31 +157,29 @@ const retake = await page.evaluate(async () => {
     await new Promise((r) => setTimeout(r, 250));
     urgent = g.enemies.filter((e) => !e.dead && e.objective?.urgent).length;
   }
-  const candidates = g.enemies
-    .filter((e) => !e.dead && Math.hypot(e.pos.x - c.def.x, e.pos.z - c.def.z) > c.def.radius)
-    .map((e) => ({ d: Math.hypot(e.pos.x - c.def.x, e.pos.z - c.def.z), e }))
-    .sort((a, b) => a.d - b.d);
-  return { d0: candidates[0] ? +candidates[0].d.toFixed(2) : null, urgent, waited: Math.round(performance.now() - t0) };
-});
-// Software rendering runs the sim far slower than wall clock (dt is capped
-// per frame), so give the column a long real-time window to close 10+ metres.
-await page.waitForTimeout(20000);
-const retakeAfter = await page.evaluate(() => {
-  const g = window.game;
-  const c = g.capture.points[2];
-  const candidates = g.enemies
-    .filter((e) => !e.dead && Math.hypot(e.pos.x - c.def.x, e.pos.z - c.def.z) > c.def.radius)
-    .map((e) => ({ d: Math.hypot(e.pos.x - c.def.x, e.pos.z - c.def.z), e }))
-    .sort((a, b) => a.d - b.d);
-  return { d1: candidates[0] ? +candidates[0].d.toFixed(2) : null, value: +c.value.toFixed(2), owner: c.owner };
+  // Track the closest approach over a long window: live AI may step back into
+  // cover after closing in, so the final sample alone is not the march.
+  let d0 = Infinity;
+  let dmin = Infinity;
+  const t1 = performance.now();
+  while (performance.now() - t1 < 24000) {
+    for (const e of g.enemies) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.pos.x - c.def.x, e.pos.z - c.def.z);
+      if (d > c.def.radius) dmin = Math.min(dmin, d);
+    }
+    if (!Number.isFinite(d0) && Number.isFinite(dmin)) d0 = dmin;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return { d0: Number.isFinite(d0) ? +d0.toFixed(2) : null, dmin: Number.isFinite(dmin) ? +dmin.toFixed(2) : null, urgent, value: +c.value.toFixed(2), owner: c.owner };
 });
 assert('a lost flag is assigned for retake', retake.urgent > 0, retake);
 // The capture-bar maths is covered by the model section below; this checks
 // the AI actually marches the column at a flag it lost.
 assert(
   'a retake column marches on the flag',
-  retakeAfter.d1 !== null && retake.d0 !== null && retakeAfter.d1 < retake.d0 - 1.5,
-  { before: retake.d0, after: retakeAfter.d1, value: retakeAfter.value, owner: retakeAfter.owner }
+  retake.d0 !== null && retake.dmin !== null && retake.dmin < retake.d0 - 1.5,
+  { before: retake.d0, closest: retake.dmin, value: retake.value, owner: retake.owner }
 );
 
 // ---- D. drain, pacing and contested, straight against the model ------------
@@ -241,9 +239,16 @@ await page.evaluate(async () => {
   if (e) {
     e.pos.set(c.def.x + 8, g.hf.height(c.def.x + 8, c.def.z), c.def.z);
     e.dormant = false;
+    // Stand still so the contest lasts long enough to be observed at 2 fps.
+    e.stationary = true;
+    e.state = 'idle';
+    e.hp = e.maxHp;
   }
+  // Poll for the contest instead of trusting one software-rendered frame.
+  const t0 = performance.now();
+  while (performance.now() - t0 < 8000 && !c.contested) await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 400));
 });
-await page.waitForTimeout(1500);
 const contestedHud = await page.evaluate(() => {
   const g = window.game;
   const c = g.capture.points[2];

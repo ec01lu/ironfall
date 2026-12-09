@@ -112,7 +112,9 @@ const relay = await page.evaluate(() => {
   g.raidActive = true;
   g.hasFuelCell = true;
   g.cellInstalled = false;
-  g.debug.teleport(g.locations.relay.x, g.locations.relay.z, 0);
+  // The relay mast is re-homed onto the ridge monument site at run start.
+  const relay = g.relayPos();
+  g.debug.teleport(relay.x, relay.z, 0);
   g.findInteraction();
   const hint = document.getElementById('interaction')?.textContent;
   g.interact();
