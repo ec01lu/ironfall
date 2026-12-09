@@ -81,7 +81,7 @@ export function runSelfCheck(): Check[] {
   add('spawn is walkable', ss < 0.35, { slope: +ss.toFixed(3) });
 
   // 3. Island shape: there is a coastline and open sea.
-  let water = 0, land = 0, n = 0, min = Infinity, max = -Infinity, finite = true;
+  let water = 0, land = 0, n = 0, min = Infinity, max = -Infinity, finite = true, steep = 0;
   const biomes = new Set<string>();
   for (let x = -WORLD_HALF; x <= WORLD_HALF; x += 80) {
     for (let z = -WORLD_HALF; z <= WORLD_HALF; z += 80) {
@@ -93,11 +93,13 @@ export function runSelfCheck(): Check[] {
       min = Math.min(min, h);
       max = Math.max(max, h);
       if (n % 5 === 0) biomes.add(hf.biomeId(x, z));
+      if (n % 11 === 0 && hf.slope(x, z) > 0.45) steep++;
     }
   }
   add('heights are finite', finite);
   add('height range is sane', min > -40 && max < 220, { min: +min.toFixed(1), max: +max.toFixed(1) });
   add('world has a coastline', water > n * 0.15 && land > n * 0.25, { land: +(land / n).toFixed(2), water: +(water / n).toFixed(2) });
+  add('the world has cliffs', steep >= 3, { steepSamples: steep });
   add('every biome appears', SCATTER_BIOMES.every((b) => biomes.has(b)) && biomes.has('water'), [...biomes].sort());
 
   // 4. Water queries: the outer rim is mostly open sea.
