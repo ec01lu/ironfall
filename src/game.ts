@@ -369,11 +369,11 @@ export class Game {
 
     this.hud.setLoading(0.66, 'SCATTERING HARVESTABLES');
     await frameWait();
-    this.resources = new ResourceField(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world);
+    this.resources = new ResourceField(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world); // survival-hook: shared world for scatter
 
     this.hud.setLoading(0.78, 'PREPARING FIELD KIT');
     await frameWait();
-    this.building = new BuildingSystem(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world);
+    this.building = new BuildingSystem(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world); // survival-hook: shared world for ground
     this.player = new Player(this.hf, this.collision, this.camera);
     this.player.spawn(LOCATIONS.spawn.x + 2, LOCATIONS.spawn.z + 10, 0.09);
     this.effects = new Effects(this.scene, () => this.player.camera.position);
@@ -1131,7 +1131,7 @@ export class Game {
    * hide every tool rather than drawing a rock the player does not have.
    */
   private showMeleeRig(active: boolean) {
-    if (this.meleeTool === 'bare') this.viewmodel.setMelee('rock', false);
+    if (this.meleeTool === 'bare') this.viewmodel.setMelee('bare', active); // survival-hook: bare-hands rig
     else this.viewmodel.setMelee(this.meleeTool, active);
   }
 
@@ -3181,7 +3181,7 @@ export class Game {
     this.updateSquad(dt);
     this.updateBullets(dt);
     this.updateEnemyTracers(dt);
-    this.resources.update(dt);
+    this.resources.update(dt, this.player.pos); // survival-hook: follow the player for streaming
     this.level.update(dt);
     this.building.updateAnim(dt);
     this.sky.update(dt, this.player.pos);

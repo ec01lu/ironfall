@@ -9,7 +9,7 @@ import { spriteTexture } from '../core/textures';
 
 type MatMap = Record<string, THREE.Material>;
 
-export type MeleeTool = 'rock' | 'hatchet' | 'pickaxe' | 'hands';
+export type MeleeTool = 'bare' | 'hands' | 'rock' | 'hatchet' | 'pickaxe';
 
 interface Pose {
   pos: THREE.Vector3;
@@ -1023,10 +1023,16 @@ export class ViewModel {
     make('rock');
     make('hatchet');
     make('pickaxe');
-    make('hands');
+    make('bare');
+  }
+
+  /** 'hands' is the old name for the bare-fist rig; 'bare' is the game's. */
+  private normalizeTool(tool: MeleeTool): MeleeTool {
+    return tool === 'hands' ? 'bare' : tool;
   }
 
   setMelee(tool: MeleeTool, active: boolean) {
+    tool = this.normalizeTool(tool);
     this.meleeActive = active;
     this.meleeTool = tool;
     if (active) {
@@ -1042,14 +1048,15 @@ export class ViewModel {
   }
 
   updateMelee(dt: number, player: Player, mainCamera: THREE.PerspectiveCamera) {
-    const g = this.meleeGroups[this.meleeTool];
+    const tool = this.normalizeTool(this.meleeTool);
+    const g = this.meleeGroups[tool];
     if (!g) return;
     this.meleeTime += dt;
 
     const p = this.meleeSwing;
     const bob = Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 6) * (1 - player.adsT * 0.7);
 
-    if (this.meleeTool === 'hands') {
+    if (tool === 'bare') {
       // Two-fist flurry: each fist follows the swing with a small delay, so
       // bare hands read as alternating jabs instead of one floating block.
       g.position.set(Math.cos(this.meleeTime * 5.4) * 0.004 * bob, -0.02 + Math.sin(this.meleeTime * 10.8) * 0.006 * bob, -0.1);
