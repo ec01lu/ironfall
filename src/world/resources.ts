@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CollisionWorld } from '../core/collision';
 import { ItemId } from '../items/items';
 import { clamp01, mulberry32 } from '../core/utils';
-import { distanceToPolyline, Heightfield, LOCATIONS, PLAY_RADIUS, ROAD, WATER_LEVEL } from '../world/heightfield';
+import { distanceToPolyline, Heightfield, LOCATIONS, PLAY_RADIUS, ROAD } from '../world/heightfield';
+import { WATER_LEVEL } from './gen/config';
 
 export type NodeType = 'tree' | 'boulder' | 'metal' | 'sulfur' | 'hemp' | 'berry';
 

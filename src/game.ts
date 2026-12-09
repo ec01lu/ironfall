@@ -13,7 +13,7 @@ import { AudioEngine } from './core/audio';
 
 import { Heightfield, LOCATIONS, PLAY_RADIUS } from './world/heightfield';
 import { createWorldApi, WorldApi } from './world/api';
-import { buildTerrain, Terrain } from './world/terrain';
+import { buildTerrain, TerrainStreamer } from './world/terrain';
 import { Sky } from './world/sky';
 import { Level } from './world/outpost';
 import { ResourceField } from './world/resources';
@@ -132,7 +132,7 @@ export class Game {
   optic = new OpticOverlay();
   audio = new AudioEngine();
   hf = new Heightfield();
-  terrain!: Terrain;
+  terrain!: TerrainStreamer;
   /** Shared open-world contract; the world lane grows the real implementation. */
   world: WorldApi = createWorldApi(this.hf);
   collision = new CollisionWorld();
