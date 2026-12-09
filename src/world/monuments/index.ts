@@ -6,6 +6,7 @@ export { buildMonument } from './builder';
 export {
   MonumentManager,
   ACTIVATE_RADIUS,
+  activationRadius,
   SLEEP_RADIUS,
   VIEW_RADIUS,
   MAX_ACTIVE_GARRISON,
