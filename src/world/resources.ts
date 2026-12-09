@@ -366,10 +366,11 @@ export class ResourceField {
     this.scene.add(inst);
     this.inst[name] = inst;
     this.counts[name] = 0;
-    // The far twin shares the material (same shader program) and the shadow
-    // casting flag, so the LOD swap can never change the lighting or a shadow.
+    // The far pool never casts: the sun shadow camera only spans 85m around
+    // the player, so a node past 100m can put no shadow on screen - it would
+    // just be vertex work inside the shadow pass.
     const far = new THREE.InstancedMesh(farGeo, mat, count);
-    far.castShadow = cast;
+    far.castShadow = false;
     far.receiveShadow = true;
     far.frustumCulled = false;
     far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
