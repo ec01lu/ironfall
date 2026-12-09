@@ -18,6 +18,7 @@ import { ChunkTracker } from './chunks';
 import { CHUNK_SIZE, LOD_SEGMENTS, VIEW_CHUNKS, WATER_LEVEL } from './config';
 import { PropScatter } from './props';
 import { findMonumentSites } from './sites';
+import { PALETTE, TERRAIN_TINT, rgb01 } from '../../style/palette';
 import type { ChunkInfo } from '../api';
 
 interface ChunkGeom {
@@ -87,7 +88,7 @@ export class TerrainStreamer {
     this.water = new THREE.Mesh(
       wg,
       new THREE.MeshStandardMaterial({
-        color: 0x2b5a70,
+        color: PALETTE.water,
         transparent: true,
         opacity: 0.84,
         roughness: 0.32,
@@ -289,24 +290,25 @@ export class TerrainStreamer {
   ) {
     const macro = this.hf.n1.fbm(x * 0.006 + 4, z * 0.006 - 3, 3);
     const macro2 = this.hf.n3.fbm(x * 0.02 - 8, z * 0.02 + 6, 2);
-    let r = 0.35, g = 0.43, b = 0.21;
+    const [gr, gg, gb] = TERRAIN_TINT.grass;
+    let r = gr, g = gg, b = gb;
     // Dry ground.
     const sand = clamp01(0.5 - moisture) * 0.85;
-    r = lerp(r, 0.76, sand); g = lerp(g, 0.69, sand); b = lerp(b, 0.49, sand);
+    r = lerp(r, TERRAIN_TINT.dry[0], sand); g = lerp(g, TERRAIN_TINT.dry[1], sand); b = lerp(b, TERRAIN_TINT.dry[2], sand);
     // Forest floor.
     const f = clamp01(forest) * 0.85;
-    r = lerp(r, 0.16, f); g = lerp(g, 0.27, f); b = lerp(b, 0.12, f);
+    r = lerp(r, TERRAIN_TINT.forest[0], f); g = lerp(g, TERRAIN_TINT.forest[1], f); b = lerp(b, TERRAIN_TINT.forest[2], f);
     // Rock and scree.
     const rk = clamp01(rock);
-    r = lerp(r, 0.41, rk); g = lerp(g, 0.38, rk); b = lerp(b, 0.33, rk);
+    r = lerp(r, TERRAIN_TINT.rock[0], rk); g = lerp(g, TERRAIN_TINT.rock[1], rk); b = lerp(b, TERRAIN_TINT.rock[2], rk);
     // Beaches and the sea bed.
     if (h < 4) {
       const t = clamp01(1 - Math.max(0, h) / 4);
-      r = lerp(r, 0.8, t); g = lerp(g, 0.73, t); b = lerp(b, 0.52, t);
+      r = lerp(r, TERRAIN_TINT.beach[0], t); g = lerp(g, TERRAIN_TINT.beach[1], t); b = lerp(b, TERRAIN_TINT.beach[2], t);
     }
     if (h < WATER_LEVEL) {
       const d = clamp01((WATER_LEVEL - h) / 20);
-      r = lerp(r, 0.13, d); g = lerp(g, 0.22, d); b = lerp(b, 0.25, d);
+      r = lerp(r, TERRAIN_TINT.seabed[0], d); g = lerp(g, TERRAIN_TINT.seabed[1], d); b = lerp(b, TERRAIN_TINT.seabed[2], d);
     }
     // Light and slope shading.
     const shade = 0.86 + macro * 0.22 + macro2 * 0.06 - slope * 0.3;
@@ -376,7 +378,7 @@ export class TerrainStreamer {
     this.appendRibbon(
       this.hf.road.samples.map((s) => ({ x: s.x, z: s.z })),
       5.6,
-      [0.42, 0.34, 0.23],
+      rgb01(PALETTE.road),
       positions,
       colors,
       indices
@@ -413,7 +415,7 @@ export class TerrainStreamer {
           z: it * it * s.z + 2 * it * t * cz + t * t * ez,
         });
       }
-      this.appendRibbon(pts, 4.2, [0.38, 0.31, 0.21], positions, colors, indices);
+      this.appendRibbon(pts, 4.2, rgb01(PALETTE.roadMinor), positions, colors, indices);
     }
 
     const geo = new THREE.BufferGeometry();
@@ -508,7 +510,7 @@ export class TerrainStreamer {
         const pz = cz + Math.sin(ang) * w;
         verts.push(px, WATER_LEVEL - 1, pz);
         verts.push(px * 0.98 + cx * 0.02, WATER_LEVEL + hgt * (0.35 + 0.65 * Math.abs(Math.sin(ang * 1.7 + i))), pz * 0.98 + cz * 0.02);
-        cols.push(0.42, 0.44, 0.44, 0.5, 0.51, 0.5);
+        cols.push(...rgb01(PALETTE.dim2), ...rgb01(PALETTE.dim));
       }
       for (let s = 0; s < sides; s++) {
         const a0 = base + s * 2;
