@@ -1,4 +1,4 @@
-import { BiomeId, ChunkInfo, ResourceKind, ScatterRegion, WorldApi } from '../world/api';
+import { BiomeId, ChunkInfo, mainRoad, ResourceKind, ScatterRegion, WorldApi } from '../world/api';
 import { mulberry32 } from '../core/utils';
 
 /**
@@ -15,6 +15,16 @@ export interface ScatterSeed {
   /** Stable identity across chunk reloads and sessions. */
   key: string;
   kind: ResourceKind;
+  x: number;
+  z: number;
+  scale: number;
+  rot: number;
+}
+
+/** A road-side container: the Rust barrel-and-crate loop. */
+export interface RoadLootSeed {
+  key: string;
+  type: 'barrel' | 'crate';
   x: number;
   z: number;
   scale: number;
@@ -148,6 +158,47 @@ export class ScatterPlanner {
         scale: this.scaleFor(region.kind, rng),
         rot: rng() * Math.PI * 2,
       });
+    }
+    return out;
+  }
+
+  /**
+   * Loot containers along the main road. Seeded per chunk like the resources,
+   * so a barrel you already opened stays the same barrel after a reload.
+   */
+  roadLootForChunk(chunk: ChunkInfo): RoadLootSeed[] {
+    const road = mainRoad();
+    if (!road || road.length < 2) return [];
+    const rng = mulberry32(chunkSeed(this.world.config.seed, chunk.cx, chunk.cz, 0x0ad1));
+    const half = chunk.size / 2;
+    const x0 = chunk.x - half - 4;
+    const x1 = chunk.x + half + 4;
+    const z0 = chunk.z - half - 4;
+    const z1 = chunk.z + half + 4;
+    const out: RoadLootSeed[] = [];
+    let idx = 0;
+    for (let i = 0; i < road.length - 1; i++) {
+      const [ax, az] = road[i];
+      const [bx, bz] = road[i + 1];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 1) continue;
+      const step = 15;
+      for (let d = 0; d < len; d += step) {
+        const x = ax + ((bx - ax) * d) / len;
+        const z = az + ((bz - az) * d) / len;
+        if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+        if (rng() < 0.42) continue;
+        const side = rng() < 0.5 ? -1 : 1;
+        const off = 2.8 + rng() * 6;
+        const nx = -(bz - az) / len;
+        const nz = (bx - ax) / len;
+        const px = x + nx * off * side;
+        const pz = z + nz * off * side;
+        if (this.world.isWater(px, pz) || this.world.slopeAt(px, pz) > 0.5) continue;
+        const type = rng() < 0.22 ? 'crate' : 'barrel';
+        out.push({ key: `road:${chunk.cx}:${chunk.cz}:${idx++}`, type, x: px, z: pz, scale: 0.9 + rng() * 0.25, rot: rng() * Math.PI * 2 });
+        if (out.length >= 8) return out;
+      }
     }
     return out;
   }
