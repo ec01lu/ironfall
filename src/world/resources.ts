@@ -29,7 +29,12 @@ interface NodeBase {
   dead: boolean;
   respawn: number;
   shake: number;
+  /** Slot in the near (full detail) pool, -1 when it lives in the far pool. */
   instance: number;
+  /** Slot in the far (cheap LOD) pool, -1 when it lives in the near pool. */
+  farInstance: number;
+  /** Which pool holds this node right now. */
+  pool: 'near' | 'far' | 'none';
   /** Stump instance for a felled tree, -1 when none. */
   stumpInstance: number;
   /** False when the node exists in a chunk but has no instance slot. */
@@ -74,36 +79,54 @@ function mergeParts(parts: { geo: THREE.BufferGeometry; color: string }[]) {
   return merged;
 }
 
-function makeTree() {
-  const parts: { geo: THREE.BufferGeometry; color: string }[] = [];
+/**
+ * Every resource geometry comes as a pair: the near mesh, and a far LOD that
+ * keeps the silhouette and the colours but spends a fraction of the faces.
+ * Both are built in one function so any random choice (canopy shade, stem
+ * colour) is shared and the LOD swap can never change the colour.
+ */
+export interface GeomSet {
+  near: THREE.BufferGeometry;
+  far: THREE.BufferGeometry;
+}
+
+const TREE_SHADES = ['#5c6644', '#6b7048', '#4f5a3a', '#76764d'];
+const CANOPY: readonly [number, number, number, number, number, number][] = [
+  [0, 3.5, 0, 1.9, 0.42, 1.7],
+  [1.0, 3.2, 0.3, 1.1, 0.32, 1.0],
+  [-0.85, 3.35, -0.4, 1.2, 0.3, 1.05],
+  [0.15, 3.95, 0.1, 1.0, 0.3, 0.9],
+];
+
+function makeTreeSet(): GeomSet {
+  const near: { geo: THREE.BufferGeometry; color: string }[] = [];
+  const far: { geo: THREE.BufferGeometry; color: string }[] = [];
   const trunk = new THREE.CylinderGeometry(0.1, 0.22, 3.6, 6);
   trunk.translate(0, 1.8, 0);
-  parts.push({ geo: trunk, color: '#69503a' });
+  near.push({ geo: trunk, color: '#69503a' });
+  const trunkFar = new THREE.CylinderGeometry(0.1, 0.22, 3.6, 4);
+  trunkFar.translate(0, 1.8, 0);
+  far.push({ geo: trunkFar, color: '#69503a' });
   for (let i = 0; i < 4; i++) {
     const b = new THREE.CylinderGeometry(0.03, 0.075, 1.5, 4);
     b.rotateZ(0.8 + i * 0.1);
     b.rotateY(i * 1.7);
     b.translate(Math.cos(i * 1.7) * 0.55, 2.8 + i * 0.16, Math.sin(i * 1.7) * 0.55);
-    parts.push({ geo: b, color: '#5f4833' });
+    near.push({ geo: b, color: '#5f4833' });
   }
-  // Sparse canopy blobs.
-  const blobs = [
-    [0, 3.5, 0, 1.9, 0.42, 1.7],
-    [1.0, 3.2, 0.3, 1.1, 0.32, 1.0],
-    [-0.85, 3.35, -0.4, 1.2, 0.3, 1.05],
-    [0.15, 3.95, 0.1, 1.0, 0.3, 0.9],
-  ];
-  for (const [x, y, z, sx, sy, sz] of blobs) {
+  // Sparse canopy blobs. One shade per blob, shared by both LODs.
+  CANOPY.forEach(([x, y, z, sx, sy, sz], i) => {
+    const color = TREE_SHADES[i % TREE_SHADES.length];
     const g = new THREE.IcosahedronGeometry(1, 1);
     g.scale(sx, sy, sz);
     g.translate(x, y, z);
-    parts.push({ geo: g, color: iColor() });
-  }
-  return mergeParts(parts);
-}
-function iColor() {
-  const shades = ['#5c6644', '#6b7048', '#4f5a3a', '#76764d'];
-  return shades[(Math.random() * shades.length) | 0];
+    near.push({ geo: g, color });
+    const f = new THREE.IcosahedronGeometry(1, 0);
+    f.scale(sx, sy, sz);
+    f.translate(x, y, z);
+    far.push({ geo: f, color });
+  });
+  return { near: mergeParts(near), far: mergeParts(far) };
 }
 
 function makeStump() {
@@ -112,16 +135,25 @@ function makeStump() {
   return paint(g, new THREE.Color('#5b4530'));
 }
 
-function makeBoulder(ore: 'none' | 'metal' | 'sulfur' = 'none') {
-  const g = new THREE.IcosahedronGeometry(1, 1);
-  const p = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < p.count; i++) {
-    const d = 0.72 + Math.random() * 0.42;
-    p.setXYZ(i, p.getX(i) * d, p.getY(i) * d * 0.8, p.getZ(i) * d);
-  }
-  g.computeVertexNormals();
-  const parts: { geo: THREE.BufferGeometry; color: string }[] = [{ geo: g, color: ore === 'none' ? '#8d8880' : ore === 'metal' ? '#7d7f80' : '#7d7666' }];
+function makeBoulderSet(ore: 'none' | 'metal' | 'sulfur' = 'none'): GeomSet {
+  const body = (detail: number) => {
+    const g = new THREE.IcosahedronGeometry(1, detail);
+    const p = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const d = 0.72 + Math.random() * 0.42;
+      p.setXYZ(i, p.getX(i) * d, p.getY(i) * d * 0.8, p.getZ(i) * d);
+    }
+    g.computeVertexNormals();
+    return g;
+  };
+  const near: { geo: THREE.BufferGeometry; color: string }[] = [
+    { geo: body(1), color: ore === 'none' ? '#8d8880' : ore === 'metal' ? '#7d7f80' : '#7d7666' },
+  ];
+  const far: { geo: THREE.BufferGeometry; color: string }[] = [
+    { geo: body(0), color: ore === 'none' ? '#8d8880' : ore === 'metal' ? '#7d7f80' : '#7d7666' },
+  ];
   if (ore !== 'none') {
+    const color = ore === 'metal' ? '#a8794a' : '#cbb44a';
     for (let i = 0; i < 7; i++) {
       const a = Math.random() * Math.PI * 2;
       const b = Math.random() * 1.2 - 0.2;
@@ -129,94 +161,147 @@ function makeBoulder(ore: 'none' | 'metal' | 'sulfur' = 'none') {
       crystal.rotateZ(Math.random() * 0.8 - 0.4);
       crystal.rotateX(Math.random() * 0.8 - 0.4);
       crystal.translate(Math.cos(a) * (0.6 + Math.random() * 0.2), b, Math.sin(a) * (0.6 + Math.random() * 0.2));
-      parts.push({ geo: crystal, color: ore === 'metal' ? '#a8794a' : '#cbb44a' });
+      near.push({ geo: crystal, color });
+    }
+    // Far crystals sit on the same ring, just fewer of them.
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const crystal = new THREE.ConeGeometry(0.12, 0.32, 3);
+      crystal.translate(Math.cos(a) * 0.68, 0.15 + i * 0.12, Math.sin(a) * 0.68);
+      far.push({ geo: crystal, color });
     }
   }
-  return mergeParts(parts);
+  return { near: mergeParts(near), far: mergeParts(far) };
 }
 
-function makeHemp() {
-  const parts: { geo: THREE.BufferGeometry; color: string }[] = [];
+function makeHempSet(): GeomSet {
+  const shades = ['#6f7b45', '#7f8a4e', '#61703e'];
+  const near: { geo: THREE.BufferGeometry; color: string }[] = [];
+  const far: { geo: THREE.BufferGeometry; color: string }[] = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
+    const shade = shades[i % shades.length];
     const stem = new THREE.CylinderGeometry(0.012, 0.02, 1.05, 4);
     stem.rotateZ(0.24);
     stem.rotateY(a);
     stem.translate(Math.cos(a) * 0.16, 0.52, Math.sin(a) * 0.16);
-    parts.push({ geo: stem, color: '#8f8a55' });
+    near.push({ geo: stem, color: '#8f8a55' });
     const leaf = new THREE.ConeGeometry(0.16, 0.5, 5);
     leaf.translate(0, 1.05, 0);
     leaf.rotateZ(0.4);
     leaf.rotateY(a);
     leaf.translate(Math.cos(a) * 0.24, 0.2, Math.sin(a) * 0.24);
-    parts.push({ geo: leaf, color: iHemp() });
+    near.push({ geo: leaf, color: shade });
+    if (i % 2 === 0) {
+      const fStem = new THREE.CylinderGeometry(0.012, 0.02, 1.05, 3);
+      fStem.rotateZ(0.24);
+      fStem.rotateY(a);
+      fStem.translate(Math.cos(a) * 0.16, 0.52, Math.sin(a) * 0.16);
+      far.push({ geo: fStem, color: '#8f8a55' });
+      const fLeaf = new THREE.ConeGeometry(0.16, 0.5, 4);
+      fLeaf.translate(0, 1.05, 0);
+      fLeaf.rotateZ(0.4);
+      fLeaf.rotateY(a);
+      fLeaf.translate(Math.cos(a) * 0.24, 0.2, Math.sin(a) * 0.24);
+      far.push({ geo: fLeaf, color: shade });
+    }
   }
-  return mergeParts(parts);
-}
-function iHemp() {
-  const s = ['#6f7b45', '#7f8a4e', '#61703e'];
-  return s[(Math.random() * s.length) | 0];
+  return { near: mergeParts(near), far: mergeParts(far) };
 }
 
-function makeBerry() {
-  const parts: { geo: THREE.BufferGeometry; color: string }[] = [];
-  const bush = new THREE.IcosahedronGeometry(0.55, 1);
-  bush.scale(1.2, 0.75, 1.1);
-  bush.translate(0, 0.45, 0);
-  parts.push({ geo: bush, color: '#5a6740' });
+function makeBerrySet(): GeomSet {
+  const bush = (detail: number) => {
+    const b = new THREE.IcosahedronGeometry(0.55, detail);
+    b.scale(1.2, 0.75, 1.1);
+    b.translate(0, 0.45, 0);
+    return b;
+  };
+  const near: { geo: THREE.BufferGeometry; color: string }[] = [{ geo: bush(1), color: '#5a6740' }];
+  const far: { geo: THREE.BufferGeometry; color: string }[] = [{ geo: bush(0), color: '#5a6740' }];
   for (let i = 0; i < 10; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const b = Math.random() * 0.7 + 0.2;
+    // Fixed angles: the far berries sit exactly where the near ones did.
+    const a = i * 2.399963;
+    const b = ((i * 0.37) % 0.7) + 0.2;
     const berry = new THREE.SphereGeometry(0.055, 6, 5);
     berry.translate(Math.cos(a) * 0.5, b, Math.sin(a) * 0.5);
-    parts.push({ geo: berry, color: '#a33b4a' });
+    near.push({ geo: berry, color: '#a33b4a' });
+    if (i < 4) {
+      const f = new THREE.SphereGeometry(0.055, 4, 3);
+      f.translate(Math.cos(a) * 0.5, b, Math.sin(a) * 0.5);
+      far.push({ geo: f, color: '#a33b4a' });
+    }
   }
-  return mergeParts(parts);
+  return { near: mergeParts(near), far: mergeParts(far) };
 }
 
-function makeBarrel() {
-  const parts: { geo: THREE.BufferGeometry; color: string }[] = [];
+function makeBarrelSet(): GeomSet {
+  const near: { geo: THREE.BufferGeometry; color: string }[] = [];
+  const far: { geo: THREE.BufferGeometry; color: string }[] = [];
   const body = new THREE.CylinderGeometry(0.38, 0.38, 1.05, 8);
   body.translate(0, 0.52, 0);
-  parts.push({ geo: body, color: '#7a4a30' });
+  near.push({ geo: body, color: '#7a4a30' });
+  const bodyFar = new THREE.CylinderGeometry(0.38, 0.38, 1.05, 5);
+  bodyFar.translate(0, 0.52, 0);
+  far.push({ geo: bodyFar, color: '#7a4a30' });
   for (const y of [0.16, 0.52, 0.88]) {
     const band = new THREE.CylinderGeometry(0.405, 0.405, 0.07, 8);
     band.translate(0, y, 0);
-    parts.push({ geo: band, color: '#4a3428' });
+    near.push({ geo: band, color: '#4a3428' });
   }
+  const bandFar = new THREE.CylinderGeometry(0.405, 0.405, 0.07, 5);
+  bandFar.translate(0, 0.52, 0);
+  far.push({ geo: bandFar, color: '#4a3428' });
   const lid = new THREE.CylinderGeometry(0.35, 0.35, 0.04, 8);
   lid.translate(0, 1.05, 0);
-  parts.push({ geo: lid, color: '#5c4030' });
-  return mergeParts(parts);
+  near.push({ geo: lid, color: '#5c4030' });
+  const lidFar = new THREE.CylinderGeometry(0.35, 0.35, 0.04, 5);
+  lidFar.translate(0, 1.05, 0);
+  far.push({ geo: lidFar, color: '#5c4030' });
+  return { near: mergeParts(near), far: mergeParts(far) };
 }
 
-function makeCrate() {
-  const parts: { geo: THREE.BufferGeometry; color: string }[] = [];
+function makeCrateSet(): GeomSet {
+  const near: { geo: THREE.BufferGeometry; color: string }[] = [];
   const body = new THREE.BoxGeometry(0.95, 0.8, 0.95);
   body.translate(0, 0.4, 0);
-  parts.push({ geo: body, color: '#5a6242' });
+  near.push({ geo: body, color: '#5a6242' });
   for (const [w, h, d, x, y, z] of [
     [1.02, 0.1, 1.02, 0, 0.06, 0], [1.02, 0.1, 1.02, 0, 0.74, 0],
     [0.1, 0.86, 1.02, -0.46, 0.4, 0], [0.1, 0.86, 1.02, 0.46, 0.4, 0],
   ] as const) {
     const edge = new THREE.BoxGeometry(w, h, d);
     edge.translate(x, y, z);
-    parts.push({ geo: edge, color: '#3e442e' });
+    near.push({ geo: edge, color: '#3e442e' });
   }
   const mark = new THREE.BoxGeometry(0.18, 0.18, 1.0);
   mark.translate(0, 0.42, 0);
-  parts.push({ geo: mark, color: '#c9a23a' });
-  return mergeParts(parts);
+  near.push({ geo: mark, color: '#c9a23a' });
+  // Far: one box with the crate's body colour.
+  const farBody = new THREE.BoxGeometry(1.0, 0.86, 1.0);
+  farBody.translate(0, 0.43, 0);
+  return { near: mergeParts(near), far: mergeParts([{ geo: farBody, color: '#5a6242' }]) };
 }
 
 export class ResourceField {
   nodes: NodeBase[] = [];
   private nextId = 1;
+  /** Near pool: full detail, and the only one that casts real shadows. */
   private inst: Record<string, THREE.InstancedMesh> = {};
+  /** Far pool: cheap LOD twin of each type, same material and colours. */
+  private farInst: Record<string, THREE.InstancedMesh> = {};
   private counts: Record<string, number> = {};
+  private farCounts: Record<string, number> = {};
   private stumpInst!: THREE.InstancedMesh;
   private stumpCount = 0;
   private time = 0;
+  /** Nodes within this distance of the player keep the near mesh. */
+  private static NEAR_DIST = 100;
+  /** Hysteresis so a node on the boundary does not flip every step. */
+  private static NEAR_HYST = 12;
+  /** Re-split the pools once the player has moved this far. */
+  private static RESPLIT_STEP = 12;
+  private center = new THREE.Vector2(0, 0);
+  private splitCenter = new THREE.Vector2(1e9, 1e9);
 
   private world: WorldApi;
   private planner: ScatterPlanner;
@@ -264,7 +349,7 @@ export class ResourceField {
     this.unsub = null;
   }
 
-  private makeInst(name: string, geo: THREE.BufferGeometry, count: number, cast = true) {
+  private makeInst(name: string, geo: THREE.BufferGeometry, count: number, cast = true, farGeo: THREE.BufferGeometry = geo) {
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.95,
@@ -277,23 +362,44 @@ export class ResourceField {
     inst.frustumCulled = false;
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     inst.count = 0;
+    inst.name = `resources-${name}`;
     this.scene.add(inst);
     this.inst[name] = inst;
     this.counts[name] = 0;
+    // The far twin shares the material (same shader program) and the shadow
+    // casting flag, so the LOD swap can never change the lighting or a shadow.
+    const far = new THREE.InstancedMesh(farGeo, mat, count);
+    far.castShadow = cast;
+    far.receiveShadow = true;
+    far.frustumCulled = false;
+    far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    far.count = 0;
+    far.name = `resources-far-${name}`;
+    this.scene.add(far);
+    this.farInst[name] = far;
+    this.farCounts[name] = 0;
     return inst;
   }
 
   private buildInstances() {
     // Capacities are headroom, not cost: count is set to the live node count
-    // on every rebuild, so empty slots are never drawn.
-    this.makeInst('tree', makeTree(), 500);
-    this.makeInst('boulder', makeBoulder(), 420);
-    this.makeInst('metal', makeBoulder('metal'), 220);
-    this.makeInst('sulfur', makeBoulder('sulfur'), 220);
-    this.makeInst('hemp', makeHemp(), 300, false);
-    this.makeInst('berry', makeBerry(), 260, false);
-    this.makeInst('barrel', makeBarrel(), 90);
-    this.makeInst('crate', makeCrate(), 40);
+    // on every rebuild, so empty slots are never drawn. Each pool keeps the
+    // old capacity, so the near/far split can never drop a node.
+    const sets: Record<string, GeomSet> = {
+      tree: makeTreeSet(),
+      boulder: makeBoulderSet(),
+      metal: makeBoulderSet('metal'),
+      sulfur: makeBoulderSet('sulfur'),
+      hemp: makeHempSet(),
+      berry: makeBerrySet(),
+      barrel: makeBarrelSet(),
+      crate: makeCrateSet(),
+    };
+    const caps: Record<string, number> = { tree: 500, boulder: 420, metal: 220, sulfur: 220, hemp: 300, berry: 260, barrel: 90, crate: 40 };
+    const cast: Record<string, boolean> = { hemp: false, berry: false };
+    for (const [name, set] of Object.entries(sets)) {
+      this.makeInst(name, set.near, caps[name], cast[name] ?? true, set.far);
+    }
     const stump = new THREE.InstancedMesh(
       makeStump(),
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
@@ -373,6 +479,7 @@ export class ResourceField {
     const site = this.world.siteFor('spawn') ?? this.world.sites()[0];
     const cx = spawn?.x ?? site?.x ?? 0;
     const cz = spawn?.z ?? site?.z ?? 0;
+    this.center.set(cx, cz);
     const kit: { kind: ResourceKind; dx: number; dz: number; s: number }[] = [
       { kind: 'tree', dx: -16, dz: -14, s: 1.1 },
       { kind: 'tree', dx: -22, dz: -6, s: 0.95 },
@@ -452,6 +559,8 @@ export class ResourceField {
       respawn: 0,
       shake: 0,
       instance: -1,
+      farInstance: -1,
+      pool: 'none',
       stumpInstance: -1,
       active: false,
       tint: this.tintFor(seed.x, seed.z),
@@ -469,28 +578,49 @@ export class ResourceField {
   }
 
   /**
-   * Compact every live node into the instance buffers. Runs on chunk changes
-   * and save loads only, never per frame.
+   * Compact every live node into the instance buffers. Runs on chunk changes,
+   * save loads and every RESPLIT_STEP metres of movement. Each node goes to the
+   * near pool (full mesh) or the far pool (LOD) by its distance to the player.
    */
   private rebuild() {
     const nodes: NodeBase[] = [];
-    for (const key of Object.keys(this.inst)) this.counts[key] = 0;
+    for (const key of Object.keys(this.inst)) {
+      this.counts[key] = 0;
+      this.farCounts[key] = 0;
+    }
     let stumpCount = 0;
     const stumpCap = this.stumpInst.instanceMatrix.count;
     this.stumpCount = 0;
+    this.splitCenter.copy(this.center);
     const chunkKeys = [...this.chunks.keys()].sort();
     for (const ck of chunkKeys) {
       const list = this.chunks.get(ck)!;
       for (const n of list) {
-        const inst = this.inst[n.type];
-        if (!inst) continue;
-        if (this.counts[n.type] >= inst.instanceMatrix.count) {
+        if (!this.inst[n.type] || !this.farInst[n.type]) continue;
+        const d = Math.hypot(n.x - this.center.x, n.z - this.center.y);
+        // Hysteresis: keep the current pool until the node clearly crosses.
+        const limit = ResourceField.NEAR_DIST + (n.pool === 'far' ? ResourceField.NEAR_HYST : 0);
+        const wantNear = d < limit || n.pool === 'none' && d < ResourceField.NEAR_DIST;
+        const pool = wantNear ? 'near' : 'far';
+        const counts = wantNear ? this.counts : this.farCounts;
+        const cap = (wantNear ? this.inst : this.farInst)[n.type].instanceMatrix.count;
+        if (counts[n.type] >= cap) {
           n.active = false;
           n.instance = -1;
+          n.farInstance = -1;
+          n.pool = 'none';
           continue;
         }
-        n.instance = this.counts[n.type]++;
+        const i = counts[n.type]++;
         n.active = true;
+        n.pool = pool;
+        if (wantNear) {
+          n.instance = i;
+          n.farInstance = -1;
+        } else {
+          n.instance = -1;
+          n.farInstance = i;
+        }
         if (n.type === 'tree' && n.dead) {
           n.stumpInstance = stumpCount < stumpCap ? stumpCount++ : -1;
         } else {
@@ -501,8 +631,14 @@ export class ResourceField {
     }
     for (const [type, inst] of Object.entries(this.inst)) {
       inst.count = this.counts[type];
+      inst.visible = inst.count > 0;
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      const far = this.farInst[type];
+      far.count = this.farCounts[type];
+      far.visible = far.count > 0;
+      far.instanceMatrix.needsUpdate = true;
+      if (far.instanceColor) far.instanceColor.needsUpdate = true;
     }
     this.stumpCount = stumpCount;
     this.stumpInst.count = stumpCount;
@@ -513,8 +649,10 @@ export class ResourceField {
 
   /** Write one node's transform and damage tint into its instance slot. */
   private writeNode(n: NodeBase) {
-    const inst = this.inst[n.type];
-    if (!inst || !n.active || n.instance < 0) return;
+    const pool = n.pool === 'far' ? this.farInst : this.inst;
+    const inst = pool[n.type];
+    const slot = n.pool === 'far' ? n.farInstance : n.instance;
+    if (!inst || !n.active || n.pool === 'none' || slot < 0) return;
     const dead = n.dead;
     if (n.type === 'tree') {
       const s = dead ? 0.0001 : n.scale;
@@ -523,7 +661,7 @@ export class ResourceField {
       _q.setFromEuler(_e);
       _s.set(s, s, s);
       _m.compose(_p, _q, _s);
-      inst.setMatrixAt(n.instance, _m);
+      inst.setMatrixAt(slot, _m);
       if (n.stumpInstance >= 0) {
         if (dead) {
           _p.set(n.x, n.y - 0.02, n.z);
@@ -545,12 +683,12 @@ export class ResourceField {
       if (dead && (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur')) s = n.scale * 0.34;
       _s.set(s, s * (n.type === 'boulder' || n.type === 'metal' || n.type === 'sulfur' ? 0.9 : 1), s);
       _m.compose(_p, _q, _s);
-      inst.setMatrixAt(n.instance, _m);
+      inst.setMatrixAt(slot, _m);
     }
     inst.instanceMatrix.needsUpdate = true;
     const f = clamp01(n.hp / n.maxHp);
     _c.setRGB(0.55 + f * 0.45, 0.55 + f * 0.45, 0.55 + f * 0.45).multiply(n.tint);
-    inst.setColorAt(n.instance, _c);
+    inst.setColorAt(slot, _c);
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
   }
 
@@ -675,7 +813,14 @@ export class ResourceField {
     this.time += dt;
     // Drive the shared world's streaming centre when the game hands us the
     // player position; the WorldApi contract does not expose update().
-    if (center) (this.world as WorldApi & { update?: (x: number, z: number) => void }).update?.(center.x, center.z);
+    if (center) {
+      (this.world as WorldApi & { update?: (x: number, z: number) => void }).update?.(center.x, center.z);
+      this.center.set(center.x, center.z);
+      // Re-split near/far only after a real move, never per frame.
+      if (Math.hypot(center.x - this.splitCenter.x, center.z - this.splitCenter.y) > ResourceField.RESPLIT_STEP) {
+        this.touch();
+      }
+    }
     for (const n of this.nodes) {
       if (n.dead) {
         n.respawn -= dt;
