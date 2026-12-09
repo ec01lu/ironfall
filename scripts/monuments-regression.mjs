@@ -72,7 +72,7 @@ assert('the five mission places are still on the board', layout.missionPlaces.le
 assert('the FOB stands at the player spawn', layout.homeDistance < 1, layout.homeDistance);
 
 // ---- 2b. the ten new landmarks -----------------------------------------
-const LANDMARK_KINDS = ['tide-rig', 'crash-site', 'salt-mine', 'signal-garden', 'quarry-fort', 'grave-ferry', 'firewatch', 'sawmill', 'sub-pen', 'dead-eye'];
+const LANDMARK_KINDS = ['tide-rig', 'crash-site', 'salt-mine', 'signal-garden', 'quarry-fort', 'grave-ferry', 'firewatch', 'sawmill', 'sub-pen', 'dead-eye', 'amber-temple', 'wind-orchard', 'prison-block', 'stilt-village', 'ammo-dump'];
 const landmarks = await page.evaluate((kinds) => {
   const g = window.game;
   const markers = g.monuments.layout();

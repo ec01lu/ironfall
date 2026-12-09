@@ -53,7 +53,12 @@ export type MonumentKind =
   | 'firewatch'
   | 'sawmill'
   | 'sub-pen'
-  | 'dead-eye';
+  | 'dead-eye'
+  | 'amber-temple'
+  | 'wind-orchard'
+  | 'prison-block'
+  | 'stilt-village'
+  | 'ammo-dump';
 
 export type MonumentTier = 'home' | 'small' | 'medium' | 'large';
 
