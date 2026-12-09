@@ -365,7 +365,7 @@ export class Game {
 
     this.hud.setLoading(0.5, 'RAISING OUTPOST KILO');
     await frameWait();
-    this.level = new Level(this.hf, this.collision, this.scene);
+    this.level = new Level(this.hf, this.collision, this.scene, false);
 
     this.hud.setLoading(0.66, 'SCATTERING HARVESTABLES');
     await frameWait();
@@ -389,10 +389,7 @@ export class Game {
     this.arsenal.allowed = this.unlocked;
     this.wireArsenal();
     this.worldMap = new WorldMap();
-    this.fuelCellMeshes = [
-      this.scene.getObjectByName('fuelcell')!,
-      this.scene.getObjectByName('fuelcellGlow')!,
-    ].filter(Boolean);
+    this.fuelCellMeshes = [];
     this.createRelay();
     this.createWaterMarks();
     this.mergeStaticScene();
@@ -1354,10 +1351,10 @@ export class Game {
       consider('activity', m.x, m.z, `BEGIN <b>${activityById(m.activity).name}</b>`, m.activity, m.radius);
     }
     if (this.raidActive && !this.hasFuelCell) {
-      consider('cell', LOCATIONS.console.x, LOCATIONS.console.z, 'EXTRACT <b>FUEL CELL</b>', undefined, 3.4);
+      consider('cell', this.consolePos().x, this.consolePos().z, 'EXTRACT <b>FUEL CELL</b>', undefined, 3.4);
     }
     if (this.hasFuelCell) {
-      consider('relay', LOCATIONS.relay.x, LOCATIONS.relay.z, 'INSTALL <b>FUEL CELL</b>', undefined, 3.8);
+      consider('relay', this.relayPos().x, this.relayPos().z, 'INSTALL <b>FUEL CELL</b>', undefined, 3.8);
     }
     if (this.inventory.canteenSips() < 3) {
       consider('water', LOCATIONS.water.x, LOCATIONS.water.z, 'REFILL <b>CANTEEN</b>', undefined, 3.0);
@@ -2255,6 +2252,30 @@ export class Game {
     for (const e of this.enemies) if (!e.dead) e.setThreat(t);
   }
 
+  /** Mission anchors follow the monuments; LOCATIONS is only the fallback. */
+  private monumentAnchor(kind: string, fallback: { x: number; z: number }) {
+    const a = this.monuments?.anchor(kind);
+    return a ? { x: a.x, z: a.z } : fallback;
+  }
+
+  private relayPos() {
+    return this.monumentAnchor('ridge-relay', LOCATIONS.relay);
+  }
+
+  private consolePos() {
+    return this.monumentAnchor('outpost-kilo', LOCATIONS.console);
+  }
+
+  /** Re-home the relay mast and the fuel cell onto their monuments. */
+  private refreshMissionMeshes() {
+    this.fuelCellMeshes = [
+      this.scene.getObjectByName('fuelcell'),
+      this.scene.getObjectByName('fuelcellGlow'),
+    ].filter(Boolean) as THREE.Object3D[];
+    const relay = this.relayPos();
+    this.relayMesh?.position.set(relay.x, this.hf.height(relay.x, relay.z), relay.z);
+  }
+
   /**
    * Build the monument layer for this run: sites claimed from the world,
    * low-poly footprints, distance-streamed garrisons. The mission board keeps
@@ -2264,7 +2285,7 @@ export class Game {
   private setupMonuments() {
     this.monuments?.dispose();
     this.monuments = new MonumentManager<Enemy>(this.world, this.scene, this.collision, {
-      spawnEnemy: (x, z, type) => this.spawnEnemyAt(x, z, type, undefined, false),
+      spawnEnemy: (x, z, type) => this.spawnEnemyAt(x, z, type, undefined, true),
       despawnEnemy: (e) => {
         if (!e.removed) e.dispose(this.scene);
         // Compact in place: the frame loop keeps a reference to this array.
@@ -2272,19 +2293,21 @@ export class Game {
         if (at >= 0) this.enemies.splice(at, 1);
       },
       isEnemyDead: (e) => e.dead,
-      shouldHold: (m) => !!m.def.activity && this.activities[m.def.activity] === 'active',
+      shouldHold: (m) =>
+        (!!m.def.activity && this.activities[m.def.activity] === 'active') ||
+        (m.flags.length > 0 && this.conquestActive),
       onEvent: (ev) => this.onMonumentEvent(ev),
       onLoot: (m, loot) => this.onMonumentLoot(m, loot),
       ground: this.hf,
       spawn: this.world.spawn(),
       save: this.monumentSave,
-      skipMissionProps: true,
     });
     const all = this.monuments.layout();
     setWorldMonuments(all);
     // The mission board keeps exactly the five legacy places; the rest of the
     // world's monuments are discovered on foot and listed in WORLD_MONUMENTS.
     setMonumentLayout(all.filter((m) => (MISSION_MONUMENTS as string[]).includes(m.kind)));
+    this.refreshMissionMeshes();
     this.monumentSave = null;
   }
 
@@ -2370,7 +2393,7 @@ export class Game {
   }
 
   private spawnDefenseWave() {
-    const r = LOCATIONS.relay;
+    const r = this.relayPos();
     const wave = this.defenseWave;
     const count = 5;
     for (let i = 0; i < count; i++) {
@@ -2444,7 +2467,7 @@ export class Game {
   }
 
   private spawnCounterattack() {
-    const c = LOCATIONS.compound;
+    const c = this.consolePos();
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * TAU;
       const e = this.spawnEnemyAt(
@@ -2463,8 +2486,8 @@ export class Game {
   }
 
   private spawnHunters() {
-    const dx = LOCATIONS.relay.x - this.player.pos.x;
-    const dz = LOCATIONS.relay.z - this.player.pos.z;
+    const dx = this.relayPos().x - this.player.pos.x;
+    const dz = this.relayPos().z - this.player.pos.z;
     const baseAng = Math.atan2(dx, dz);
     for (let i = 0; i < 3; i++) {
       const a = baseAng + (i - 1) * 0.5 + (Math.random() - 0.5) * 0.3;
@@ -2502,12 +2525,12 @@ export class Game {
         this.winReason = 'clear';
         this.capture?.setVisible(true);
         if (this.capture) this.capture.tickets = Math.max(CAPTURE_TICKETS, this.capture.tickets);
-        this.wakeNear(LOCATIONS.checkpoint.x, LOCATIONS.checkpoint.z, 190);
+        this.wakeNear(this.monumentAnchor('checkpoint', LOCATIONS.checkpoint).x, this.monumentAnchor('checkpoint', LOCATIONS.checkpoint).z, 190);
         break;
       case 'raid':
         this.raidActive = true;
         this.raidCounter = false;
-        this.wakeNear(LOCATIONS.compound.x, LOCATIONS.compound.z, 70);
+        this.wakeNear(this.consolePos().x, this.consolePos().z, 70);
         break;
       case 'defense':
         this.startDefense(true, this.defenseTotal);
@@ -2751,13 +2774,13 @@ export class Game {
             { label: 'HUNTER TEAMS', done: this.huntGroups >= 2, progress: `${this.huntGroups}/2` },
           ];
           progress = 0.6;
-          target = LOCATIONS.relay;
+          target = this.relayPos();
         } else {
           name = 'RAID OUTPOST KILO';
           desc = 'The fuel cell is in the command post. The garrison will not give it up.';
           tasks = [{ label: 'EXTRACT THE FUEL CELL', done: false }];
           progress = 0.25;
-          target = LOCATIONS.console;
+          target = this.consolePos();
         }
       } else {
         const secs = Math.max(0, Math.ceil(this.defenseT));
@@ -2768,7 +2791,7 @@ export class Game {
           { label: 'WAVE', done: false, progress: `${this.defenseWave}` },
         ];
         progress = Math.min(1, 1 - this.defenseT / this.defenseTotal);
-        target = LOCATIONS.relay;
+        target = this.relayPos();
       }
     }
     const distance = target ? Math.hypot(target.x - this.player.pos.x, target.z - this.player.pos.z) : null;

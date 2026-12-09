@@ -28,6 +28,19 @@ export interface PlanOptions {
 
 const OWNER = 'monument:';
 
+/**
+ * Owner keys for the five mission monuments. They keep the legacy names the
+ * rest of the game still asks for (`world.siteFor('ridge')` is the relay)
+ * while the sites themselves come from the open world.
+ */
+const MISSION_OWNER: Partial<Record<string, string>> = {
+  fob: 'spawn',
+  checkpoint: 'checkpoint',
+  'outpost-kilo': 'compound',
+  'ridge-relay': 'ridge',
+  'village-depot': 'village',
+};
+
 function dist(ax: number, az: number, bx: number, bz: number) {
   return Math.hypot(ax - bx, az - bz);
 }
@@ -76,13 +89,30 @@ export function planMonuments(world: WorldApi, opts: PlanOptions = {}): PlannedM
   const taken = (x: number, z: number) => planned.some((p) => dist(x, z, p.site.x, p.site.z) < clearance);
 
   const claim = (def: MonumentDef): MonumentSite | null => {
-    const site = world.claimSite(OWNER + def.kind, def.radius * 0.75);
+    const site = world.claimSite(monumentOwner(def.kind), def.radius * 0.75);
     if (!site || taken(site.x, site.z)) return null;
     return site;
   };
 
-  // The five mission monuments claim first: they are the old missions.
+  // Home comes first and is pinned to the player's spawn: the FOB is where a
+  // fresh run starts, whatever site the world would have handed out.
+  const fob = monumentDef('fob');
+  planned.push({
+    def: fob,
+    site: {
+      id: 'home',
+      x: spawn.x,
+      z: spawn.z,
+      h: world.heightAt(spawn.x, spawn.z),
+      radius: fob.radius,
+      flatness: Math.max(0, 1 - world.slopeAt(spawn.x, spawn.z)),
+      biome: world.biomeAt(spawn.x, spawn.z).id,
+    },
+  });
+
+  // The other four mission monuments claim next: they are the old missions.
   for (const kind of MISSION_MONUMENTS) {
+    if (kind === 'fob') continue;
     const def = monumentDef(kind);
     const site = claim(def);
     if (site) planned.push({ def, site });
@@ -131,7 +161,7 @@ export function restorePlan(world: WorldApi, plan: PlannedMonument[], save: Monu
   for (const rec of save.layout) {
     const hit = out.find((p) => p.def.kind === rec.kind);
     if (!hit) continue;
-    const site = world.sites().find((s) => s.id === rec.siteId) ?? world.siteFor(OWNER + rec.kind);
+    const site = world.sites().find((s) => s.id === rec.siteId) ?? world.siteFor(monumentOwner(rec.kind));
     if (site && site.id === rec.siteId) continue;
     hit.site = {
       id: rec.siteId,
@@ -148,5 +178,5 @@ export function restorePlan(world: WorldApi, plan: PlannedMonument[], save: Monu
 
 /** The owner key a monument claims its site with. */
 export function monumentOwner(kind: string) {
-  return OWNER + kind;
+  return MISSION_OWNER[kind] ?? OWNER + kind;
 }

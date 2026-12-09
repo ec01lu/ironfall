@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Heightfield } from './heightfield';
+import { Heightfield, LOCATIONS } from './heightfield';
 import { MONUMENTS } from './monuments';
 
 export type CaptureOwner = 'player' | 'enemy';

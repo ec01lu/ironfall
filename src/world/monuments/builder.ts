@@ -6,6 +6,7 @@
  * barrel instancing. No downloaded assets, no textures beyond the ones the
  * game already generates at runtime.
  */
+import * as THREE from 'three';
 import type { LevelBuilder } from '../outpost';
 import { mulberry32 } from '../../core/utils';
 import type { MonumentInstance } from './types';
@@ -162,6 +163,17 @@ function buildOutpost(b: LevelBuilder, x: number, z: number, R: number, rng: Rng
   b.container(x + R * 0.55, z + R * 0.4, 0.08, 1, 'rust');
   b.container(x - R * 0.55, z + R * 0.45, -0.06, 0, 'green');
   clutter(b, x, z, R, rng, 4, 4);
+  // The fuel cell sits in the command post. It is named and unmerged so the
+  // raid can hide it when the player carries it away.
+  const cg = b.groundY(x - R * 0.4, z - R * 0.4);
+  const cell = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.5, 12), b.mats.metalGrey);
+  cell.name = 'fuelcell';
+  cell.position.set(x - R * 0.4 + 0.95, cg + 1.2, z - R * 0.4 - 2.55);
+  b.scene.add(cell);
+  const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.23, 0.12, 12), b.mats.light);
+  glow.name = 'fuelcellGlow';
+  glow.position.set(cell.position.x, cell.position.y + 0.1, cell.position.z);
+  b.scene.add(glow);
 }
 
 function buildVillage(b: LevelBuilder, x: number, z: number, R: number, rng: Rng) {

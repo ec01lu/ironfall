@@ -32,14 +32,17 @@ import type {
 } from './types';
 import type { EnemyType } from '../../entities/enemy';
 
-/** Enemies wake inside this radius (metres). */
-export const ACTIVATE_RADIUS = 150;
+/** Enemies wake inside this radius (metres); big monuments wake from further. */
+export const ACTIVATE_RADIUS = 130;
+export function activationRadius(m: MonumentInstance): number {
+  return m.def.tier === 'large' ? ACTIVATE_RADIUS + 60 : m.def.tier === 'medium' ? ACTIVATE_RADIUS + 30 : ACTIVATE_RADIUS;
+}
 /** Enemies sleep outside this radius. Hysteresis keeps them from flickering. */
 export const SLEEP_RADIUS = 230;
 /** Props are hidden past this radius. */
 export const VIEW_RADIUS = 360;
 /** Hard cap on living monument soldiers, so a big world stays fast. */
-export const MAX_ACTIVE_GARRISON = 14;
+export const MAX_ACTIVE_GARRISON = 24;
 
 export interface MonumentHooks<E> {
   /** Spawn one hostile at a world position. */
@@ -242,11 +245,11 @@ export class MonumentManager<E = unknown> {
       const d = Math.hypot(playerPos.x - m.x, playerPos.z - m.z);
       const vis = this.visuals.get(m.id);
       if (vis) vis.group.visible = d <= VIEW_RADIUS;
-      // An activity in progress keeps its monument live even when the player
-      // is elsewhere on the island: its flags still need their garrison.
-      const held = this.hooks.shouldHold?.(m) === true;
-      if ((d <= ACTIVATE_RADIUS || held) && !m.active) this.activate(m);
-      else if (d > SLEEP_RADIUS && m.active && !held) this.sleep(m);
+      // A running activity keeps its monument manned even from far away;
+      // everything else streams purely on distance.
+      const hold = this.hooks.shouldHold?.(m) ?? false;
+      if ((d <= activationRadius(m) || hold) && !m.active) this.activate(m);
+      else if (d > SLEEP_RADIUS && m.active && !hold) this.sleep(m);
       if (d <= m.radius && !this.inside.has(m.id)) {
         this.inside.add(m.id);
         m.discovered = true;
@@ -269,7 +272,12 @@ export class MonumentManager<E = unknown> {
     for (const g of m.def.garrison) for (let i = 0; i < g.count; i++) types.push(g.type);
     for (let i = 0; i < budget; i++) {
       const a = (i / Math.max(1, budget)) * Math.PI * 2 + hashAngle(m.id, i) * 0.4;
-      const d = m.radius * (0.3 + ((i * 0.37) % 0.4));
+      // Two thirds guard the ring from inside the capture flags; every third
+      // soldier stands just outside as a reaction force that marches back in
+      // when a flag is lost.
+      const d = i % 3 === 0
+        ? m.radius * (1.02 + (i % 2) * 0.08)
+        : m.radius * (0.18 + ((i * 0.37) % 0.24));
       const x = m.x + Math.cos(a) * d;
       const z = m.z + Math.sin(a) * d;
       m.spawned.push(this.hooks.spawnEnemy(x, z, types[i % Math.max(1, types.length)] ?? 'grunt'));
