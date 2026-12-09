@@ -1,0 +1,35 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ executablePath:'/usr/bin/google-chrome', headless:true, args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const page = await browser.newPage({ viewport:{width:960,height:540} });
+const errs=[]; page.on('pageerror',e=>errs.push(e.message));
+await page.goto('http://localhost:5174',{waitUntil:'networkidle'});
+await page.waitForTimeout(9000);
+const out = await page.evaluate(async ()=>{
+  const g=game; g.startNew('kilo','sniper','pistol');
+  // Campaign weapon locks would leave the M9 in hand; this test needs the optic.
+  g.arsenal.allowed=null; g.debug.equip('sniper'); g.debug.ammoFill();
+  const w=g.arsenal.current;
+  g.debug.aim(true);
+  await new Promise(r=>setTimeout(r,2500));
+  const zoom0=w.zoom, scoped0=w.scoped;
+  g.input.wheel=1;
+  await new Promise(r=>setTimeout(r,700));
+  const zoom1=w.zoom;
+  g.input.wheel=-1;
+  await new Promise(r=>setTimeout(r,700));
+  const zoom2=w.zoom;
+  const zero0=w.zero;
+  g.debug.press('KeyZ');
+  await new Promise(r=>setTimeout(r,700));
+  const zero1=w.zero;
+  g.debug.press('KeyQ');
+  await new Promise(r=>setTimeout(r,700));
+  const range=g.rangeReading;
+  g.debug.aim(false);
+  await new Promise(r=>setTimeout(r,800));
+  const scoped1=w.scoped;
+  return {zoom0,scoped0,zoom1,zoom2,zero0,zero1,range: range===null?null:Math.round(range), scoped1, adsT:+w.adsT.toFixed(2)};
+});
+console.log(JSON.stringify(out));
+console.log('ERRORS',errs.length);
+await browser.close();

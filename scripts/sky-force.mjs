@@ -1,0 +1,20 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ executablePath:'/usr/bin/google-chrome', args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const page = await browser.newPage({ viewport:{width:1024,height:576} });
+await page.goto('http://localhost:5174',{waitUntil:'networkidle'});
+await page.waitForTimeout(6000);
+await page.evaluate(()=>{window.game.debug.start(); window.game.debug.fast();});
+await page.waitForTimeout(1200);
+await page.evaluate(()=>{
+  const g=window.game;
+  g.scene.traverse(o=>{ if(o.isMesh) o.visible=false; });
+  g.sky.mesh.visible=true;
+  const u=g.sky.mesh.material.uniforms;
+  u.uZenith.value.setRGB(0.02,0.12,0.45);
+  u.uHorizon.value.setRGB(0.9,0.35,0.05);
+  u.uSunColor.value.setRGB(1.0,0.8,0.5);
+  g.player.pitch=0.25; g.player.updateCamera(0.016);
+});
+await page.waitForTimeout(800);
+await page.screenshot({path:'/tmp/opencode/sky-force.png'});
+await browser.close();

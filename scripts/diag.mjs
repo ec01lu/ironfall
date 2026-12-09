@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ executablePath:'/usr/bin/google-chrome', args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const page = await browser.newPage({ viewport:{width:1280,height:720} });
+page.on('pageerror', e=>console.log('ERR',e.message));
+await page.goto('http://localhost:5174',{waitUntil:'networkidle'});
+await page.waitForTimeout(7000);
+await page.evaluate(()=>window.game.debug.start());
+await page.waitForTimeout(2000);
+console.log('before', JSON.stringify(await page.evaluate(()=>({fov:window.game.camera.fov, state:window.game.state, scoped:window.game.arsenal.current.scoped, ads:window.game.arsenal.current.adsT, scopeOpacity:getComputedStyle(document.getElementById('scope')).opacity, riflePos:window.game.viewmodel.rigs.sniper.group.position.toArray(), vis:window.game.viewmodel.rigs.sniper.group.visible}))));
+await page.evaluate(()=>window.game.debug.aim(true));
+await page.waitForTimeout(3000);
+console.log('after', JSON.stringify(await page.evaluate(()=>({fov:window.game.camera.fov, state:window.game.state, scoped:window.game.arsenal.current.scoped, ads:window.game.arsenal.current.adsT, playerFov:window.game.player.fov, scopeAlpha:window.game.scopedAlpha, scopeOpacity:getComputedStyle(document.getElementById('scope')).opacity, scopeClass:document.getElementById('scope').className, riflePos:window.game.viewmodel.rigs.sniper.group.position.toArray(), vis:window.game.viewmodel.rigs.sniper.group.visible, lower:window.game.viewmodel.lower, time:window.game.time, fps:window.game.fps, mouse:[...window.game.input.mouse]}))));
+await page.screenshot({path:'/tmp/opencode/ads2.png'});
+await browser.close();

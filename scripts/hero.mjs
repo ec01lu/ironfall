@@ -1,0 +1,17 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ executablePath:'/usr/bin/google-chrome', args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const page = await browser.newPage({ viewport:{width:1280,height:720} });
+const errors=[]; page.on('pageerror', e=>{errors.push(e.message); console.log('ERR',e.message);});
+await page.goto('http://localhost:5174',{waitUntil:'networkidle'});
+await page.waitForTimeout(7000);
+await page.evaluate(()=>window.game.debug.start());
+await page.waitForTimeout(4000);
+await page.evaluate(()=>{ document.getElementById('banner').classList.remove('show'); });
+await page.waitForTimeout(14000);
+await page.screenshot({path:'/tmp/opencode/hero-main.png'});
+await page.evaluate(()=>{ window.game.debug.teleport(30,-15,0.55,0.02); document.getElementById('banner').classList.remove('show'); });
+await page.waitForTimeout(12000);
+await page.screenshot({path:'/tmp/opencode/hero-outpost.png'});
+console.log('state', JSON.stringify(await page.evaluate(()=>window.game.debug.state())));
+console.log('errors', errors);
+await browser.close();

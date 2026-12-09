@@ -1,0 +1,33 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ executablePath:'/usr/bin/google-chrome', args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const page = await browser.newPage({ viewport:{width:1280,height:720} });
+await page.goto('http://localhost:5174',{waitUntil:'networkidle'});
+await page.waitForTimeout(7000);
+await page.evaluate(()=>window.game.debug.start());
+await page.waitForTimeout(1800);
+const data=await page.evaluate(()=>{
+  const g=window.game, cam=g.camera;
+  const list=[];
+  g.scene.traverse((o)=>{
+    if(!o.isMesh || !o.visible) return;
+    o.updateWorldMatrix(true,false);
+    const mat=Array.isArray(o.material)?o.material[0]:o.material;
+    if(!mat || !mat.color) return;
+    const c=mat.color;
+    const lum=0.2126*c.r+0.7152*c.g+0.0722*c.b;
+    if(lum>0.28) return;
+    o.geometry.computeBoundingBox();
+    const bb=o.geometry.boundingBox;
+    const sx=bb.max.x-bb.min.x, sy=bb.max.y-bb.min.y, sz=bb.max.z-bb.min.z;
+    if(Math.max(sx,sz)<0.5) return;
+    const p=g.player.pos.clone(); o.getWorldPosition(p);
+    const d=p.distanceTo(cam.position);
+    if(d>220) return;
+    const v=p.clone().project(cam);
+    if(v.z>1 || v.x<-1.1 || v.x>1.1 || v.y<-1.1 || v.y>1.1) return;
+    list.push({x:+p.x.toFixed(1),y:+p.y.toFixed(1),z:+p.z.toFixed(1),sx:+sx.toFixed(1),sy:+sy.toFixed(1),sz:+sz.toFixed(1),lum:+lum.toFixed(2),d:+d.toFixed(0),scr:[Math.round((v.x*0.5+0.5)*1280),Math.round((-v.y*0.5+0.5)*720)],name:o.name,mat:mat.type,map:!!mat.map});
+  });
+  return list.sort((a,b)=>a.d-b.d);
+});
+console.log(JSON.stringify(data,null,1));
+await browser.close();

@@ -1,0 +1,26 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ executablePath:'/usr/bin/google-chrome', headless:true, args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const page = await browser.newPage({ viewport:{width:1600,height:900} });
+const errs=[]; page.on('pageerror',e=>{errs.push(e.message);console.log('ERR',e.message);});
+page.on('console',m=>{if(m.type()==='error')console.log('CONSOLE',m.text().slice(0,300));});
+await page.goto('http://localhost:5174',{waitUntil:'networkidle'});
+await page.waitForTimeout(9000);
+await page.screenshot({path:'/tmp/opencode/menu.png'});
+await page.click('#btn-deploy');
+await page.waitForTimeout(800);
+await page.screenshot({path:'/tmp/opencode/deploy.png'});
+const state = await page.evaluate(()=>({open:window.game.hud.deployOpen, ops:document.querySelectorAll('.op-card').length, prim:document.querySelectorAll('#deploy-primary .weapon-card').length, sec:document.querySelectorAll('#deploy-secondary .weapon-card').length, sel:[window.game.hud.selectedLevel,window.game.hud.selectedPrimary,window.game.hud.selectedSecondary]}));
+console.log('deploy', JSON.stringify(state));
+// pick night raid + sniper + revolver
+await page.click('.op-card[data-op="blackout"]');
+await page.click('#deploy-primary .weapon-card[data-weapon="sniper"]');
+await page.click('#deploy-secondary .weapon-card[data-weapon="revolver"]');
+await page.waitForTimeout(300);
+await page.screenshot({path:'/tmp/opencode/deploy-selected.png'});
+await page.click('#btn-start');
+await page.waitForTimeout(4000);
+const g = await page.evaluate(()=>({...window.game.debug.state(), level:window.game.levelId, loadout:window.game.loadout, mood:window.game.sky.mood, hp:window.game.player.health, state:window.game.state, mag:window.game.arsenal.current.mag, weapon:window.game.arsenal.current.def.name}));
+console.log('game', JSON.stringify(g));
+await page.screenshot({path:'/tmp/opencode/blackout-start.png'});
+console.log('errors', errs);
+await browser.close();

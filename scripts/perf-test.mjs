@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ executablePath:'/usr/bin/google-chrome', headless:true, args:['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--disable-gpu-sandbox'] });
+const page = await browser.newPage({ viewport:{width:1280,height:720} });
+page.on('pageerror',e=>console.log('ERR',e.message));
+await page.goto('http://localhost:5174',{waitUntil:'networkidle'});
+await page.waitForTimeout(9000);
+const menu = await page.evaluate(()=>({calls:window.game.renderer.info.render.calls, tris:window.game.renderer.info.render.triangles, children:window.game.scene.children.length, mem:window.game.renderer.info.memory}));
+console.log('menu', JSON.stringify(menu));
+await page.click('#btn-deploy');
+await page.waitForTimeout(6000);
+const s = await page.evaluate(()=>({...window.game.debug.state(), mem:window.game.renderer.info.memory, geoms:window.game.renderer.info.memory.geometries, tex:window.game.renderer.info.memory.textures, pr:window.game.renderer.getPixelRatio()}));
+console.log('game', JSON.stringify(s));
+await page.screenshot({path:'/tmp/opencode/default-game.png'});
+await browser.close();
