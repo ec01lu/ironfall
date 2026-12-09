@@ -9,7 +9,9 @@
  *
  * Changes to this file go through the lead.
  */
-import { Heightfield } from './heightfield';
+import { Heightfield, ROAD } from './heightfield';
+import { CHUNK_SIZE, VIEW_CHUNKS, WATER_LEVEL, WORLD_HALF, WORLD_SEED } from './gen/config';
+import { createGenWorld } from './gen/world';
 
 /* ------------------------------------------------------------------ */
 /* World shape                                                         */
@@ -28,11 +30,11 @@ export interface WorldConfig {
 }
 
 export const DEFAULT_WORLD_CONFIG: WorldConfig = {
-  seed: 20261204,
-  extent: 500,
-  chunkSize: 100,
-  viewChunks: 5,
-  waterLevel: -50,
+  seed: WORLD_SEED,
+  extent: WORLD_HALF,
+  chunkSize: CHUNK_SIZE,
+  viewChunks: VIEW_CHUNKS,
+  waterLevel: WATER_LEVEL,
 };
 
 export type BiomeId = 'sand' | 'scrub' | 'forest' | 'rock' | 'coast' | 'water';
@@ -142,6 +144,11 @@ export interface WorldApi {
   /** Scatter regions for resource kinds, derived from the world's biomes. */
   scatterRegions(): ScatterRegion[];
 
+  /** Where a fresh run starts. */
+  spawn(): { x: number; z: number };
+  /** Dirt tracks and roads, as polylines, for the map and for props. */
+  roads(): [number, number][][];
+
   /** Subscribe a chunk consumer; returns an unsubscribe function. */
   registerChunkConsumer(consumer: ChunkConsumer): () => void;
   /** Chunks currently resident, nearest first. */
@@ -151,123 +158,15 @@ export interface WorldApi {
   timeOfDay(): number;
 }
 
-/* ------------------------------------------------------------------ */
-/* Stub implementation over the current valley                         */
-/* ------------------------------------------------------------------ */
-
-const SITE_SEEDS: { id: string; x: number; z: number; radius: number }[] = [
-  { id: 'spawn', x: 24, z: 30, radius: 26 },
-  { id: 'checkpoint', x: 68, z: -8, radius: 20 },
-  { id: 'compound', x: 0, z: -60, radius: 24 },
-  { id: 'ridge', x: -128, z: -250, radius: 22 },
-  { id: 'village', x: 150, z: -40, radius: 20 },
-];
-
-class ValleyWorldApi implements WorldApi {
-  readonly config = DEFAULT_WORLD_CONFIG;
-  private consumers = new Set<ChunkConsumer>();
-  private claimed = new Map<string, MonumentSite>();
-  private siteList: MonumentSite[];
-  private chunks: ChunkInfo[] = [];
-
-  constructor(private hf: Heightfield) {
-    // Today's valley is one small world: a handful of flat sites around the
-    // known landmarks, and one resident chunk covering the play space.
-    this.siteList = SITE_SEEDS.map((s) => ({
-      id: s.id,
-      x: s.x,
-      z: s.z,
-      h: hf.height(s.x, s.z),
-      radius: s.radius,
-      flatness: 0.9,
-      biome: 'sand' as BiomeId,
-    }));
-    this.chunks = [{ cx: 0, cz: 0, x: 0, z: 0, size: this.config.extent * 2, lod: 0 }];
-  }
-
-  heightAt(x: number, z: number) {
-    return this.hf.height(x, z);
-  }
-
-  normalAt(x: number, z: number) {
-    return this.hf.normal(x, z);
-  }
-
-  slopeAt(x: number, z: number) {
-    return this.hf.slope(x, z);
-  }
-
-  biomeAt(x: number, z: number): BiomeSample {
-    const b = this.hf.biome(x, z);
-    const moisture = 0.25 - b.slope * 0.2;
-    let id: BiomeId = 'sand';
-    if (b.rock > 0.5) id = 'rock';
-    else if (b.grass > 0.35) id = 'scrub';
-    return { id, grass: b.grass, rock: b.rock, moisture: Math.max(0, moisture) };
-  }
-
-  isWater(_x: number, _z: number) {
-    return false;
-  }
-
-  waterDepthAt(_x: number, _z: number) {
-    return 0;
-  }
-
-  sites() {
-    return this.siteList.filter((s) => !s.claimedBy);
-  }
-
-  claimSite(owner: string, radius: number): MonumentSite | null {
-    const already = this.claimed.get(owner);
-    if (already) return already;
-    const free = this.siteList.find((s) => !s.claimedBy && s.radius >= radius * 0.5);
-    if (!free) return null;
-    free.claimedBy = owner;
-    this.claimed.set(owner, free);
-    return free;
-  }
-
-  siteFor(owner: string) {
-    return this.claimed.get(owner);
-  }
-
-  scatterRegions(): ScatterRegion[] {
-    const kinds: ResourceKind[] = ['tree', 'boulder', 'metal', 'sulfur', 'hemp', 'berry'];
-    const biomes: BiomeId[] = ['sand', 'scrub', 'rock'];
-    const out: ScatterRegion[] = [];
-    for (const kind of kinds) {
-      for (const biome of biomes) {
-        out.push({
-          id: `${biome}-${kind}`,
-          kind,
-          weight: biome === 'scrub' ? 2 : 1,
-          biome,
-          monumentClearance: 40,
-        });
-      }
-    }
-    return out;
-  }
-
-  registerChunkConsumer(consumer: ChunkConsumer) {
-    this.consumers.add(consumer);
-    for (const c of this.chunks) consumer.onChunkLoad(c);
-    return () => {
-      this.consumers.delete(consumer);
-    };
-  }
-
-  residentChunks() {
-    return this.chunks;
-  }
-
-  timeOfDay() {
-    // Fixed daylight until the survival specialist turns the cycle on.
-    return 0.5;
-  }
+/**
+ * The game's one entry point to the world. The world lane owns the
+ * implementation in ./gen/world; everything else only sees the contract.
+ */
+export function createWorldApi(hf: Heightfield) {
+  return createGenWorld(hf);
 }
 
-export function createWorldApi(hf: Heightfield): WorldApi {
-  return new ValleyWorldApi(hf);
+/** The main dirt road, for the map and for anything that follows it. */
+export function mainRoad(): [number, number][] {
+  return ROAD;
 }

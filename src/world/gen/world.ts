@@ -20,7 +20,7 @@ import { ChunkTracker } from './chunks';
 import { CHUNK_SIZE, VIEW_CHUNKS, WATER_LEVEL, WORLD_HALF, WORLD_SEED } from './config';
 import { buildScatterRegions } from './scatter';
 import { findMonumentSites } from './sites';
-import { Heightfield, LOCATIONS } from '../heightfield';
+import { Heightfield, LOCATIONS, ROAD } from '../heightfield';
 
 export const WORLD_CONFIG: WorldConfig = {
   seed: WORLD_SEED,
@@ -102,6 +102,16 @@ export class GenWorld implements WorldApi {
 
   siteFor(owner: string) {
     return this.claimed.get(owner);
+  }
+
+  /* ---------------- roads and spawn ---------------- */
+
+  spawn() {
+    return { x: LOCATIONS.spawn.x, z: LOCATIONS.spawn.z };
+  }
+
+  roads(): [number, number][][] {
+    return [ROAD];
   }
 
   /* ---------------- resources ---------------- */

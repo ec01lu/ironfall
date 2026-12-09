@@ -99,7 +99,7 @@ const keys = await page.evaluate(() => {
   }, 2000));
 });
 assert('selecting a weapon slot equips it', keys.gun.mode === 'gun' && keys.gun.weapon === 'rifle' && keys.gun.slot === 3, keys.gun);
-assert('digit 1 goes back to melee', keys.melee.mode === 'melee' && keys.melee.tool === 'rock' && keys.melee.slot === 0, keys.melee);
+assert('digit 1 goes back to melee', keys.melee.mode === 'melee' && keys.melee.tool === 'bare' && keys.melee.slot === 0, keys.melee);
 assert('the wheel cycles to the next filled slot', keys.wheeled.slot === 1 && keys.wheeled.weapon === 'revolver', keys.wheeled);
 
 // 5. Save / continue keeps the bar.
