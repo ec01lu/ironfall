@@ -22,7 +22,6 @@ import {
   freshActivities, MONUMENTS, MonumentDef, setMonumentLayout, setWorldMonuments,
 } from './world/monuments';
 import { CaptureNetwork, CaptureSave, CAPTURE_TICKETS, conquestFlags } from './world/capture';
-import { createWorldApi, WorldApi } from './world/api';
 import { MISSION_MONUMENTS, MonumentEvent, MonumentInstance, MonumentLoot, MonumentManager, MonumentSave } from './world/monuments/index';
 
 import { Player } from './entities/player';
@@ -161,8 +160,7 @@ export class Game {
   private readonly SELF_REPAIR_TIME = 4;
   /** Conquest flags for assault deployments (null in the other modes). */
   private capture: CaptureNetwork | null = null;
-  /** The open-world contract and the monument layer built on it. */
-  world!: WorldApi;
+  /** The monument layer built on the shared world contract. */
   monuments!: MonumentManager<Enemy>;
   private monumentSave: MonumentSave | null = null;
   lootBags: LootBag[] = [];
@@ -2265,7 +2263,6 @@ export class Game {
    */
   private setupMonuments() {
     this.monuments?.dispose();
-    this.world = createWorldApi(this.hf);
     this.monuments = new MonumentManager<Enemy>(this.world, this.scene, this.collision, {
       spawnEnemy: (x, z, type) => this.spawnEnemyAt(x, z, type, undefined, false),
       despawnEnemy: (e) => {
@@ -2277,7 +2274,7 @@ export class Game {
       onEvent: (ev) => this.onMonumentEvent(ev),
       onLoot: (m, loot) => this.onMonumentLoot(m, loot),
       ground: this.hf,
-      spawn: { x: LOCATIONS.spawn.x, z: LOCATIONS.spawn.z },
+      spawn: this.world.spawn(),
       save: this.monumentSave,
       skipMissionProps: true,
     });

@@ -68,7 +68,9 @@ function syntheticSite(world: WorldApi, id: string, x: number, z: number, radius
  */
 export function planMonuments(world: WorldApi, opts: PlanOptions = {}): PlannedMonument[] {
   const spawn = opts.spawn ?? { x: 0, z: 0 };
-  const maxExtra = opts.maxExtra ?? 8;
+  // Density follows the world: a bigger map offers more monuments, up to the
+  // catalogue's variety. A small valley stays around seven.
+  const maxExtra = opts.maxExtra ?? Math.min(EXTRA_MONUMENTS.length, Math.max(6, Math.round(world.config.extent / 70)));
   const clearance = opts.clearance ?? 40;
   const planned: PlannedMonument[] = [];
   const taken = (x: number, z: number) => planned.some((p) => dist(x, z, p.site.x, p.site.z) < clearance);

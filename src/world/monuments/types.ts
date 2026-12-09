@@ -151,7 +151,11 @@ export interface MonumentMarker {
 
 /** Serialised layout + progress, for the save file. */
 export interface MonumentSave {
+  /** Save shape version; absent means the first shape. */
+  v?: number;
   layout: { kind: MonumentKind; siteId: string; x: number; z: number; h: number; radius: number }[];
   cleared: string[];
   looted: string[];
+  /** Monuments the player has walked into (map reveal). */
+  discovered?: string[];
 }

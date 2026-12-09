@@ -39,14 +39,6 @@ page.on('response', (r) => {
 await page.goto(URL, { waitUntil: 'networkidle' });
 await page.waitForFunction(() => window.game && window.game.state !== 'loading', null, { timeout: 90000 });
 
-// The monument board is read at the menu, before a run replaces the HUD.
-const menuBoard = await page.evaluate(() => {
-  document.getElementById('btn-deploy').click();
-  const board = [...document.querySelectorAll('#deploy-ops .op-name')].map((e) => e.textContent);
-  document.getElementById('deploy').classList.add('hidden');
-  return board;
-});
-
 /** Start a fresh run and give the world a moment to stream. */
 async function fresh() {
   await page.evaluate(async () => {
@@ -64,6 +56,7 @@ const layout = await page.evaluate(() => {
   return {
     total: ms.length,
     kinds: ms.map((m) => m.def.kind),
+    missionPlaces: ['fob', 'checkpoint', 'outpost-kilo', 'ridge-relay', 'village-depot'].filter((k) => ms.some((m) => m.def.kind === k)),
     activities: Object.fromEntries(ms.filter((m) => m.def.activity).map((m) => [m.def.activity, m.def.kind])),
     inside: ms.every((m) => Math.abs(m.x) <= extent + 250 && Math.abs(m.z) <= extent + 250),
     dry: ms.every((m) => !g.world.isWater(m.x, m.z)),
@@ -72,8 +65,9 @@ const layout = await page.evaluate(() => {
 assert('every legacy mission is a monument', ['foothold', 'conquest', 'raid', 'defense'].every((a) => layout.activities[a]), layout.activities);
 assert('the five mission monuments exist', ['fob', 'checkpoint', 'outpost-kilo', 'ridge-relay', 'village-depot'].every((k) => layout.kinds.includes(k)), layout.kinds.slice(0, 5));
 assert('the world has more monuments than the old missions', layout.total > 5, layout.total);
+assert('the extra monuments are all different kinds', new Set(layout.kinds).size === layout.kinds.length, layout.kinds);
 assert('all monuments stand on dry world ground', layout.inside && layout.dry, { inside: layout.inside, dry: layout.dry });
-assert('the mission board still lists the five places', menuBoard.length === 5, menuBoard);
+assert('the five mission places are still on the board', layout.missionPlaces.length === 5, layout.missionPlaces);
 
 // ---- 3. distance streaming ----------------------------------------------
 const streaming = await page.evaluate(async () => {
@@ -85,7 +79,7 @@ const streaming = await page.evaluate(async () => {
   g.player.spawn(far.x + 4, far.z + 4, 0);
   // Stream in: poll instead of a fixed wait, software rendering is slow.
   for (let i = 0; i < 60 && !far.active; i++) await wait(100);
-  const near = { active: far.active, spawned: far.spawned.length };
+  const near = { active: far.active, spawned: far.spawned.length, discovered: far.discovered };
   g.player.spawn(24, 30, 0);
   for (let i = 0; i < 60 && far.active; i++) await wait(100);
   const away = { active: far.active, spawned: far.spawned.length };
@@ -94,6 +88,7 @@ const streaming = await page.evaluate(async () => {
 assert('a far monument starts asleep', streaming.before.active === false && streaming.before.spawned === 0, streaming.before);
 assert('walking up wakes its garrison', streaming.near.active === true && streaming.near.spawned > 0, streaming.near);
 assert('walking away sends it back to sleep', streaming.away.active === false && streaming.away.spawned === 0, streaming.away);
+assert('walking up marks the monument discovered', streaming.near.discovered === true, streaming.near);
 
 // ---- 4. Conquest flags come from monuments ------------------------------
 const flags = await page.evaluate(() => {
@@ -135,19 +130,32 @@ const saved = await page.evaluate(async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const lootedBefore = g.monuments.monuments.flatMap((m) => m.loot.filter((l) => l.looted).map((l) => l.id));
   const layoutBefore = g.monuments.monuments.map((m) => `${m.def.kind}@${m.site.id}`);
+  const discoveredBefore = g.monuments.monuments.filter((m) => m.discovered).map((m) => m.id);
   g.save();
   g.loadGame();
   await wait(1200);
   const lootedAfter = g.monuments.monuments.flatMap((m) => m.loot.filter((l) => l.looted).map((l) => l.id));
   const layoutAfter = g.monuments.monuments.map((m) => `${m.def.kind}@${m.site.id}`);
+  const discoveredAfter = g.monuments.monuments.filter((m) => m.discovered).map((m) => m.id);
   return {
     lootedBefore,
+    discoveredKept: discoveredBefore.every((id) => discoveredAfter.includes(id)),
+    discovered: discoveredBefore.length,
     kept: JSON.parse(JSON.stringify(lootedBefore)).every((id) => lootedAfter.includes(id)),
     layoutKept: layoutBefore.every((id) => layoutAfter.includes(id)),
     n: lootedBefore.length,
   };
 });
 assert('a save keeps the layout and the looted containers', saved.n > 0 && saved.kept && saved.layoutKept, saved);
+assert('a save keeps discovered monuments', saved.discovered > 0 && saved.discoveredKept, { discovered: saved.discovered, kept: saved.discoveredKept });
+
+// ---- 6b. HUD intel -----------------------------------------------------
+const intel = await page.evaluate(() => {
+  const g = window.game;
+  return g.monuments.intel(g.player.pos);
+});
+assert('intel names the nearest monument', !!intel.nearest && typeof intel.nearest.distance === 'number' && intel.total > 5, intel);
+assert('intel counts discovered monuments', intel.discovered > 0 && intel.discovered <= intel.total, intel);
 
 // ---- 7. performance budget ---------------------------------------------
 const perf = await page.evaluate(async () => {

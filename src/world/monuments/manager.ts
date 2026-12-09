@@ -37,7 +37,7 @@ export const ACTIVATE_RADIUS = 150;
 /** Enemies sleep outside this radius. Hysteresis keeps them from flickering. */
 export const SLEEP_RADIUS = 230;
 /** Props are hidden past this radius. */
-export const VIEW_RADIUS = 420;
+export const VIEW_RADIUS = 360;
 /** Hard cap on living monument soldiers, so a big world stays fast. */
 export const MAX_ACTIVE_GARRISON = 14;
 
@@ -318,6 +318,37 @@ export class MonumentManager<E = unknown> {
     return best;
   }
 
+  /**
+   * HUD/map intel: the nearest monument, how much of the world is discovered
+   * and how many garrisons are awake right now.
+   */
+  intel(pos: { x: number; z: number }) {
+    const nearest = this.nearest(pos.x, pos.z);
+    const bearing = nearest
+      ? ((Math.atan2(nearest.x - pos.x, -(nearest.z - pos.z)) * 180) / Math.PI + 360) % 360
+      : null;
+    return {
+      nearest: nearest
+        ? {
+            kind: nearest.def.kind,
+            name: nearest.def.name,
+            short: nearest.def.short,
+            x: nearest.x,
+            z: nearest.z,
+            distance: Math.round(Math.hypot(nearest.x - pos.x, nearest.z - pos.z)),
+            bearing: bearing === null ? null : Math.round(bearing),
+            active: nearest.active,
+            cleared: nearest.cleared,
+            discovered: nearest.discovered,
+          }
+        : null,
+      discovered: this.monuments.filter((m) => m.discovered).length,
+      total: this.monuments.length,
+      active: this.monuments.filter((m) => m.active).length,
+      cleared: this.monuments.filter((m) => m.cleared).length,
+    };
+  }
+
   byKind(kind: string): MonumentInstance | undefined {
     return this.monuments.find((m) => m.def.kind === kind);
   }
@@ -385,6 +416,7 @@ export class MonumentManager<E = unknown> {
 
   serialize(): MonumentSave {
     return {
+      v: 2,
       layout: this.monuments.map((m) => ({
         kind: m.def.kind,
         siteId: m.site.id,
@@ -395,14 +427,17 @@ export class MonumentManager<E = unknown> {
       })),
       cleared: this.monuments.filter((m) => m.cleared).map((m) => m.id),
       looted: this.monuments.flatMap((m) => m.loot.filter((l) => l.looted).map((l) => l.id)),
+      discovered: this.monuments.filter((m) => m.discovered).map((m) => m.id),
     };
   }
 
   restoreState(save: MonumentSave | null | undefined) {
     if (!save) return;
-    const cleared = new Set(save.cleared);
-    const looted = new Set(save.looted);
+    const cleared = new Set(save.cleared ?? []);
+    const looted = new Set(save.looted ?? []);
+    const discovered = new Set(save.discovered ?? []);
     for (const m of this.monuments) {
+      if (discovered.has(m.id)) m.discovered = true;
       if (cleared.has(m.id)) {
         m.cleared = true;
         m.garrisonRemaining = 0;
