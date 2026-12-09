@@ -191,10 +191,18 @@ export class CaptureNetwork {
 
   update(dt: number, player: { x: number; z: number; dead: boolean }, enemies: { pos: { x: number; z: number }; dead: boolean }[]): CaptureTick {
     const tick: CaptureTick = { captured: null, lost: null, victory: false };
+    // Squared-distance checks: no hypot, no per-point closure, no reduce.
     for (const p of this.points) {
-      const inside = (x: number, z: number) => Math.hypot(x - p.def.x, z - p.def.z) <= p.def.radius;
-      const enemiesInside = enemies.reduce((n, e) => n + (e.dead || !inside(e.pos.x, e.pos.z) ? 0 : 1), 0);
-      const flipped = p.update(dt, !player.dead && inside(player.x, player.z), enemiesInside);
+      const r2 = p.def.radius * p.def.radius;
+      let enemiesInside = 0;
+      for (const e of enemies) {
+        if (e.dead) continue;
+        const dx = e.pos.x - p.def.x, dz = e.pos.z - p.def.z;
+        if (dx * dx + dz * dz <= r2) enemiesInside++;
+      }
+      const px = player.x - p.def.x, pz = player.z - p.def.z;
+      const playerInside = !player.dead && px * px + pz * pz <= r2;
+      const flipped = p.update(dt, playerInside, enemiesInside);
       if (flipped) {
         if (p.owner === 'player') tick.captured = p;
         else tick.lost = p;
