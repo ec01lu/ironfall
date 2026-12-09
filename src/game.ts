@@ -12,6 +12,7 @@ import { CollisionWorld, Surface } from './core/collision';
 import { AudioEngine } from './core/audio';
 
 import { Heightfield, LOCATIONS, PLAY_RADIUS } from './world/heightfield';
+import { createWorldApi, WorldApi } from './world/api';
 import { buildTerrain } from './world/terrain';
 import { Sky } from './world/sky';
 import { Level } from './world/outpost';
@@ -131,6 +132,8 @@ export class Game {
   optic = new OpticOverlay();
   audio = new AudioEngine();
   hf = new Heightfield();
+  /** Shared open-world contract; the world lane grows the real implementation. */
+  world: WorldApi = createWorldApi(this.hf);
   collision = new CollisionWorld();
   sky!: Sky;
   level!: Level;
@@ -599,7 +602,8 @@ export class Game {
     this.showMeleeRig(true);
     if (this.relayBeacon) this.relayBeacon.material = this.relayBeacon.material;
     if (this.sky) this.sky.setMood('day');
-    this.player.spawn(LOCATIONS.spawn.x, LOCATIONS.spawn.z, 0.3);
+    const spawn = this.world.spawn();
+    this.player.spawn(spawn.x, spawn.z, 0.3);
     this.player.health = 100;
     this.spawnGarrison();
     this.createLootCrates();
@@ -647,7 +651,9 @@ export class Game {
     if (this.state !== 'playing' && this.state !== 'paused' && this.state !== 'dead') return;
     try {
       const data = {
-        v: 3,
+        v: 4,
+        seed: this.world.config.seed,
+        extent: this.world.config.extent,
         px: this.player.pos.x, py: this.player.pos.y, pz: this.player.pos.z,
         yaw: this.player.yaw, pitch: this.player.pitch,
         health: this.player.health,
@@ -950,6 +956,8 @@ export class Game {
 
   private mapData(): WorldMapData {
     return {
+      extent: this.world.config.extent,
+      roads: this.world.roads(),
       player: { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw },
       enemies: this.enemies.filter((e) => !e.dead).map((e) => ({ x: e.pos.x, z: e.pos.z })),
       activities: { ...this.activities },
