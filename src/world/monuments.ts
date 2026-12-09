@@ -5,7 +5,7 @@ export type ActivityId = 'foothold' | 'conquest' | 'raid' | 'defense';
 export type ActivityState = 'idle' | 'active' | 'complete';
 export type ActivityStates = Record<ActivityId, ActivityState>;
 
-export type MonumentId = 'fob' | 'checkpoint' | 'outpost' | 'village' | 'relay';
+export type MonumentId = string;
 
 export interface ActivityDef {
   id: ActivityId;
@@ -29,6 +29,46 @@ export interface MonumentDef {
   radius: number;
   activity?: ActivityId;
   desc: string;
+  /** Capture flags inside this monument (Conquest). */
+  flags?: { id: string; label: string; x: number; z: number; radius: number }[];
+}
+
+/**
+ * The monuments module plans the real layout once the world exists; the UI
+ * reads this live list. It is `let` so the manager can publish a whole new
+ * open world without the HUD and map knowing anything changed.
+ */
+export function setMonumentLayout(markers: {
+  id: MonumentId; name: string; short: string; desc: string;
+  x: number; z: number; radius: number; activity?: ActivityId;
+  flags?: { id: string; label: string; x: number; z: number; radius: number }[];
+}[]) {
+  MONUMENTS = markers.map((m) => ({
+    id: m.id,
+    name: m.name,
+    short: m.short,
+    x: m.x,
+    z: m.z,
+    radius: m.radius,
+    activity: m.activity,
+    desc: m.desc,
+    flags: m.flags,
+  }));
+}
+
+/**
+ * Every monument in the world, including the ones with no activity. The map
+ * only draws the activity board today; this list is here for the HUD layer.
+ */
+export let WORLD_MONUMENTS: MonumentDef[] = [];
+
+export function setWorldMonuments(all: typeof WORLD_MONUMENTS) {
+  WORLD_MONUMENTS = all;
+}
+
+/** The monument hosting an activity, if the layout has one. */
+export function activityMonument(id: ActivityId): MonumentDef | undefined {
+  return MONUMENTS.find((m) => m.activity === id);
 }
 
 /**
@@ -36,7 +76,7 @@ export interface MonumentDef {
  * carry an activity or loot. Positions come from the heightfield's landmark
  * table so the map, the compass and the 3D world agree.
  */
-export const MONUMENTS: MonumentDef[] = [
+export let MONUMENTS: MonumentDef[] = [
   {
     id: 'fob',
     name: 'FORWARD OPERATING BASE',
