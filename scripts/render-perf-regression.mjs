@@ -91,7 +91,7 @@ assert('every resource node is assigned to a pool', split.unassigned === 0 && sp
 assert('nodes under 90m are near, nodes over 120m are far', split.nearRule === 0 && split.farRule === 0, { nearRule: split.nearRule, farRule: split.farRule, nearMax: Math.round(split.nearMax) });
 
 // 3. Triangle budget for the whole resource field.
-assert('resource field stays under its triangle budget', split.totalTris < 65000, { total: Math.round(split.totalTris), near: Math.round(split.nearTris), far: Math.round(split.farTris), budget: 65000 });
+assert('resource field stays under its triangle budget', split.totalTris < 52000, { total: Math.round(split.totalTris), near: Math.round(split.nearTris), far: Math.round(split.farTris), budget: 52000 });
 
 // 3b. Props near/far split.
 const props = await page.evaluate(() => {

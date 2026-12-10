@@ -104,9 +104,8 @@ function makeTreeSet(): GeomSet {
   const trunk = new THREE.CylinderGeometry(0.1, 0.22, 3.6, 6);
   trunk.translate(0, 1.8, 0);
   near.push({ geo: trunk, color: '#69503a' });
-  const trunkFar = new THREE.CylinderGeometry(0.1, 0.22, 3.6, 4);
-  trunkFar.translate(0, 1.8, 0);
-  far.push({ geo: trunkFar, color: '#69503a' });
+  // The far tree skips the trunk: at 100m+ it is one pixel wide, and the
+  // canopy already covers the silhouette (verified by an in-session pixel diff).
   for (let i = 0; i < 4; i++) {
     const b = new THREE.CylinderGeometry(0.03, 0.075, 1.5, 4);
     b.rotateZ(0.8 + i * 0.1);
@@ -225,11 +224,7 @@ function makeBerrySet(): GeomSet {
     const berry = new THREE.SphereGeometry(0.055, 6, 5);
     berry.translate(Math.cos(a) * 0.5, b, Math.sin(a) * 0.5);
     near.push({ geo: berry, color: '#a33b4a' });
-    if (i < 4) {
-      const f = new THREE.SphereGeometry(0.055, 4, 3);
-      f.translate(Math.cos(a) * 0.5, b, Math.sin(a) * 0.5);
-      far.push({ geo: f, color: '#a33b4a' });
-    }
+    // No far berries: a 5cm sphere is a third of a pixel past 100m.
   }
   return { near: mergeParts(near), far: mergeParts(far) };
 }
