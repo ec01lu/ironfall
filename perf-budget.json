@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "notes": [
+    "Budgets for scripts/perf-budget-regression.mjs (the perf gate).",
+    "Measured on cc8e07d with a fixed 1/60 s sim step in headless Chrome (software GL):",
+    "draw calls, triangles, heap and the game's own CPU update time transfer; fps does not.",
+    "Ceiling from the old single valley: 384 draws / 426k triangles. Never budget above it.",
+    "Target: 60 fps class hardware - CPU update p95 well under the 16.7 ms frame, ideally under 8 ms.",
+    "Each scenario is measured over 80 frames at a fixed hot spot; updateMaxMs is only",
+    "budgeted where a spike (not the p95) is the point of the scenario."
+  ],
+  "defaults": {
+    "draws": 180,
+    "triangles": 300000,
+    "heapMB": 40,
+    "updateP95Ms": 6
+  },
+  "scenarios": {
+    "spawn": {
+      "draws": 180,
+      "triangles": 300000,
+      "heapMB": 40,
+      "updateP95Ms": 6,
+      "reason": "128 draws (164 when the whole FOB garrison is in view), 245k tris, 23 MB heap, update p95 4.6. 180 covers the garrison swing."
+    },
+    "forest": {
+      "draws": 190,
+      "triangles": 300000,
+      "heapMB": 40,
+      "updateP95Ms": 6,
+      "reason": "150 draws, 222k tris, 25 MB, update p95 3.7. The densest forest is instanced trees plus terrain; 190 leaves room for one more prop batch."
+    },
+    "monument": {
+      "draws": 340,
+      "triangles": 300000,
+      "heapMB": 40,
+      "updateP95Ms": 7,
+      "reason": "256-290 draws with the busiest monument's garrison awake, 228k tris, 26-30 MB, update p95 5.1. 340 is under the old-valley 384 and leaves ~17% over the worst run."
+    },
+    "night-wildlife": {
+      "draws": 80,
+      "triangles": 300000,
+      "heapMB": 40,
+      "updateP95Ms": 6,
+      "reason": "30 draws at midnight (daylight-culled props gone), 218k tris, 25 MB, update p95 3.8 with 6+ animals. Wildlife is 9 InstancedMeshes, so draws barely move."
+    },
+    "landmarks": {
+      "draws": 120,
+      "triangles": 300000,
+      "heapMB": 40,
+      "updateP95Ms": 6,
+      "reason": "39 draws, 254k tris - monument props are merged per material - 26 MB, update p95 3.1. 120 catches a monument layer that stops merging."
+    },
+    "combat": {
+      "draws": 260,
+      "triangles": 300000,
+      "heapMB": 40,
+      "updateP95Ms": 8,
+      "reason": "12 attackers plus effects on open ground: 191 draws, 227k tris, 27-30 MB, update p95 4.9-7.1. 8 ms is the 60 fps target for the worst scenario; draws stay far under the 384 cap."
+    },
+    "fast-travel": {
+      "draws": 80,
+      "triangles": 300000,
+      "heapMB": 40,
+      "updateP95Ms": 6,
+      "updateMaxMs": 30,
+      "reason": "A 1.2 km teleport while 121 chunks stream in: p95 only 2.2-3.0 ms because the streamer budgets 4 ms per frame, but max 18.5-23.5 ms on a single frame. The max budget is the one that catches a streaming blow-up."
+    }
+  }
+}
