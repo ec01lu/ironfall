@@ -307,8 +307,8 @@ export class ResourceField {
   private cache = new Map<string, NodeBase>();
   /** Harvest state for nodes that may not be loaded right now. */
   private state = new Map<string, { hp: number; dead: boolean; respawn: number }>();
-  private batch = 0;
-  private batchDirty = false;
+  /** Set by chunk and centre changes; the instance buffers rebuild once per update. */
+  private dirty = false;
   /** Chunks at or below this LOD get real nodes; farther ones stay empty. */
   private detailLod = 1;
 
@@ -412,17 +412,12 @@ export class ResourceField {
   /* ------------------------- streaming ------------------------- */
 
   private registerChunks() {
-    this.batch++;
     this.unsub = this.world.registerChunkConsumer({
       id: 'resource-field',
       onChunkLoad: (c) => this.loadChunk(c),
       onChunkUnload: (c) => this.unloadChunk(c),
     });
-    this.batch--;
-    if (this.batchDirty) {
-      this.batchDirty = false;
-      this.rebuild();
-    }
+    if (this.dirty) this.rebuild();
   }
 
   private chunkKey(c: ChunkInfo) {
@@ -465,8 +460,7 @@ export class ResourceField {
   }
 
   private touch() {
-    if (this.batch > 0) this.batchDirty = true;
-    else this.rebuild();
+    this.dirty = true;
   }
 
   /** A permanent starter cluster around the spawn site so the first minute has resources. */
@@ -579,6 +573,7 @@ export class ResourceField {
    * near pool (full mesh) or the far pool (LOD) by its distance to the player.
    */
   private rebuild() {
+    this.dirty = false;
     const nodes: NodeBase[] = [];
     for (const key of Object.keys(this.inst)) {
       this.counts[key] = 0;
@@ -823,6 +818,7 @@ export class ResourceField {
         this.touch();
       }
     }
+    if (this.dirty) this.rebuild();
     for (const n of this.nodes) {
       if (n.dead) {
         n.respawn -= dt;
