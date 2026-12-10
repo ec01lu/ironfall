@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { WorldApi } from '../../world/api';
 import { Player } from '../../entities/player';
-import { Input } from '../../core/input';
 import { Inventory } from '../../items/inventory';
 import { HUD } from '../../ui/hud';
 import { Effects } from '../../fx/effects';
@@ -16,16 +15,13 @@ import { AnimalBehavior, SPECIES, SpeciesDef, SpeciesId, speciesGeometry } from 
 
 export interface WildlifeContext {
   player: Player;
-  camera: THREE.PerspectiveCamera;
-  input: Input;
   inventory: Inventory;
   hud: HUD;
   effects: Effects;
   world: WorldApi;
-  buildMode: boolean;
 }
 
-interface Animal {
+export interface Animal {
   key: number;
   species: SpeciesId;
   def: SpeciesDef;
@@ -109,7 +105,6 @@ export class WildlifeSystem {
       this.spawnT = 2.2;
       this.trySpawn(ctx);
     }
-    if (ctx.input.locked && ctx.input.mousePressed[0] && !ctx.buildMode) this.tryHit(ctx);
     for (const a of this.animals) this.updateAnimal(a, dt, ctx);
     this.writeInstances();
   }
@@ -239,13 +234,10 @@ export class WildlifeSystem {
 
   /* --------------------------- combat ----------------------------- */
 
-  /** Ray from the camera against every animal; nearest hit takes damage. */
-  private tryHit(ctx: WildlifeContext) {
-    const { camera, player, effects } = ctx;
-    const origin = camera.position;
-    const dir = camera.getWorldDirection(_v);
+  /** Nearest live animal the ray meets before maxDist, for the game's own shot and melee paths. */
+  rayHit(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): { animal: Animal; t: number } | null {
     let best: Animal | null = null;
-    let bestT = 140;
+    let bestT = maxDist;
     for (const a of this.animals) {
       if (!a.active || a.dead) continue;
       const cy = a.pos.y + 0.7 * a.def.scale;
@@ -258,21 +250,22 @@ export class WildlifeSystem {
       best = a;
       bestT = t;
     }
-    if (!best) return;
-    const melee = bestT < 3.2;
-    const dmg = melee ? 42 : 55;
-    best.hp -= dmg;
-    best.hitT = 1.2;
-    best.state = best.def.behavior === 'skittish' ? 'flee' : 'charge';
-    best.stateT = 5;
-    const point = new THREE.Vector3(best.pos.x, best.pos.y + 0.8, best.pos.z);
-    effects.bloodBurst(point, dir);
-    this.rng(); // keep the stream moving with the fight
-    if (best.hp <= 0) this.kill(best, ctx);
-    void player;
+    return best ? { animal: best, t: bestT } : null;
   }
 
-  private kill(a: Animal, ctx: WildlifeContext) {
+  /** Apply a hit the game already resolved with its weapon or melee damage. */
+  damage(a: Animal, dmg: number, dir: THREE.Vector3, ctx: Pick<WildlifeContext, 'inventory' | 'hud' | 'effects'>) {
+    if (!a.active || a.dead) return;
+    a.hp -= dmg;
+    a.hitT = 1.2;
+    a.state = a.def.behavior === 'skittish' ? 'flee' : 'charge';
+    a.stateT = 5;
+    ctx.effects.bloodBurst(new THREE.Vector3(a.pos.x, a.pos.y + 0.8, a.pos.z), dir);
+    this.rng(); // keep the stream moving with the fight
+    if (a.hp <= 0) this.kill(a, ctx);
+  }
+
+  private kill(a: Animal, ctx: Pick<WildlifeContext, 'inventory' | 'hud'>) {
     a.dead = true;
     a.deathT = 3.5;
     a.state = 'wander';

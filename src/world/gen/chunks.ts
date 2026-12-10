@@ -11,6 +11,8 @@ export interface ChunkDiff {
   changed: boolean;
   loaded: ChunkInfo[];
   unloaded: ChunkInfo[];
+  /** Resident chunks whose LOD changed; each entry carries the new LOD. */
+  relod: ChunkInfo[];
 }
 
 export class ChunkTracker {
@@ -54,6 +56,7 @@ export class ChunkTracker {
     }
     const loaded: ChunkInfo[] = [];
     const unloaded: ChunkInfo[] = [];
+    const relod: ChunkInfo[] = [];
     for (const [key, c] of this.map) {
       if (!want.has(key)) {
         unloaded.push(c);
@@ -66,12 +69,13 @@ export class ChunkTracker {
         this.map.set(key, c);
         loaded.push(c);
       } else if (old.lod !== c.lod) {
-        old.lod = c.lod;
+        this.map.set(key, c);
+        relod.push(c);
       }
     }
-    const changed = loaded.length > 0 || unloaded.length > 0;
+    const changed = loaded.length > 0 || unloaded.length > 0 || relod.length > 0;
     if (changed) this.version++;
-    return { changed, loaded, unloaded };
+    return { changed, loaded, unloaded, relod };
   }
 
   /** Resident chunks, nearest first. */

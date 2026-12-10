@@ -37,13 +37,6 @@ export function conquestFlags(): CaptureDef[] {
   return MONUMENTS.filter((m) => m.flags?.length).flatMap((m) => m.flags!);
 }
 
-/** Kept for the old call sites while the rebuild lands. */
-export const NIGHT_RAID_FLAGS: CaptureDef[] = [
-  { id: 'A', label: 'CHECKPOINT', x: 68, z: -8, radius: 18 },
-  { id: 'B', label: 'OUTPOST KILO', x: 0, z: -60, radius: 22 },
-  { id: 'C', label: 'VILLAGE DEPOT', x: 160, z: -48, radius: 18 },
-];
-
 /**
  * Ground ring that follows the heightfield instead of floating on one plane.
  * Two thin bands in one geometry: a wide outer band plus an inner tick line.

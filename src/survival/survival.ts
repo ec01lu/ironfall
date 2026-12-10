@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { WorldApi } from '../world/api';
 import { Player } from '../entities/player';
-import { Input } from '../core/input';
 import { Inventory } from '../items/inventory';
 import { HUD } from '../ui/hud';
 import { Effects } from '../fx/effects';
@@ -16,14 +15,11 @@ import { DropContext, SupplyDropSystem } from './supplydrop';
 
 export interface SurvivalContext {
   player: Player;
-  camera: THREE.PerspectiveCamera;
-  input: Input;
   inventory: Inventory;
   hud: HUD;
   effects: Effects;
   building: BuildingSystem;
   world: WorldApi;
-  buildMode: boolean;
 }
 
 export class SurvivalSystem {

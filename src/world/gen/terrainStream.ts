@@ -141,6 +141,10 @@ export class TerrainStreamer {
       // sneaks back into the resident set after streaming away.
       this.buildQueue = this.buildQueue.filter((q) => q.cx !== c.cx || q.cz !== c.cz);
     }
+    for (const c of diff.relod) {
+      this.buildQueue = this.buildQueue.filter((q) => q.cx !== c.cx || q.cz !== c.cz);
+      this.buildQueue.push(c);
+    }
     for (const c of diff.loaded) {
       this.buildQueue.push(c);
       this.props.chunkLoaded(c);
@@ -156,6 +160,8 @@ export class TerrainStreamer {
     while (this.buildQueue.length && built < 6 && performance.now() - t0 < 4) {
       const c = this.buildQueue.shift()!;
       const g = this.buildChunk(c);
+      const prev = this.geoms.get(`${c.cx},${c.cz}`);
+      if (prev) this.lodDirty[prev.lod] = true;
       this.geoms.set(`${c.cx},${c.cz}`, g);
       this.lodDirty[g.lod] = true;
       built++;

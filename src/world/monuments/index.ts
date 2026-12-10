@@ -10,6 +10,5 @@ export {
   SLEEP_RADIUS,
   VIEW_RADIUS,
   MAX_ACTIVE_GARRISON,
-  garrisonTypes,
 } from './manager';
 export type { MonumentHooks } from './manager';

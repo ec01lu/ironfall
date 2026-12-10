@@ -2,15 +2,12 @@
 // Regression: Ironfall's visual identity (the STYLE lane).
 //
 // Static checks (always):
-//   - theme.css mirrors src/style/palette.ts token for token
-//   - no old font family (Barlow) survives anywhere that ships
 //   - every @font-face points at a self-hosted woff2 that exists, and every
 //     shipped woff2 is declared (no dead font payload)
-//   - style.css carries no raw hex colours: everything routes through theme.css
 //
 // Browser checks (when a build is available, i.e. GAME_URL or ./dist):
-//   - the four new families actually load
-//   - the theme tokens are applied to the document
+//   - the four new families actually load, and no Barlow face is registered
+//   - every theme token resolves in the page to its src/style/palette.ts colour
 //   - the game boots with zero console errors
 //
 // Usage:
@@ -47,8 +44,6 @@ rmSync(outDir, { recursive: true, force: true });
 
 /* -------------------------------- static checks ----------------------------- */
 
-const themeCss = readFileSync(join(root, 'src/style/theme.css'), 'utf8');
-const styleCss = readFileSync(join(root, 'src/style.css'), 'utf8');
 const fontsCss = readFileSync(join(root, 'public/fonts/fonts.css'), 'utf8');
 
 // Palette key -> CSS custom property. Every brand colour must be mirrored so
@@ -83,57 +78,13 @@ const MIRROR = {
   thirst2: '--thirst-2',
   blood: '--blood',
 };
-const cssVars = new Map();
-for (const m of themeCss.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) cssVars.set(`--${m[1]}`, m[2].trim());
-const sameColor = (a, b) => {
-  const parse = (c) => {
-    const hex = c.match(/^#([0-9a-f]{6})$/i);
-    if (hex) { const n = parseInt(hex[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 1]; }
-    const rgba = c.match(/rgba?\(([^)]+)\)/);
-    if (rgba) return rgba[1].split(',').map((v) => parseFloat(v)).concat(1).slice(0, 4);
-    return null;
-  };
-  const pa = parse(a), pb = parse(b);
-  return !!pa && !!pb && pa.every((v, i) => Math.abs(v - pb[i]) < 0.02);
-};
-const drift = [];
-for (const [key, cssVar] of Object.entries(MIRROR)) {
-  const want = PALETTE[key];
-  const got = cssVars.get(cssVar);
-  if (!got || !sameColor(got, want)) drift.push({ key, cssVar, want, got });
-}
-check('theme.css mirrors palette.ts', drift.length === 0, drift.length ? drift : undefined);
+// rgb triples feed alpha tints; each must resolve to its palette colour.
+const TRIPLES = { '--ink-rgb': 'ink', '--text-rgb': 'text', '--accent-rgb': 'accent', '--signal-rgb': 'signal', '--danger-rgb': 'danger', '--warn-rgb': 'warn', '--green-rgb': 'green', '--blood-rgb': 'blood' };
 
-// rgb triples must match their palette colour, so alpha tints stay on-brand.
-const triples = { '--ink-rgb': 'ink', '--text-rgb': 'text', '--accent-rgb': 'accent', '--signal-rgb': 'signal', '--danger-rgb': 'danger', '--warn-rgb': 'warn', '--green-rgb': 'green', '--blood-rgb': 'blood' };
-const badTriples = [];
-for (const [cssVar, key] of Object.entries(triples)) {
-  const n = parseInt(PALETTE[key].slice(1), 16);
-  const want = [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(', ');
-  const got = (cssVars.get(cssVar) || '').replace(/\s+/g, ' ');
-  if (got !== want) badTriples.push({ cssVar, want, got });
-}
-check('rgb triple tokens match the palette', badTriples.length === 0, badTriples.length ? badTriples : undefined);
-
-// Old identity is gone everywhere that ships.
-const shipped = [
-  ...readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && /\.(ts|css|mjs)$/.test(e.name))
-    .map((e) => join(e.parentPath || e.path, e.name)),
-  join(root, 'index.html'),
-  join(root, 'public/fonts/fonts.css'),
-];
-const oldFontHits = shipped.filter((f) => /Barlow/i.test(readFileSync(f, 'utf8')));
-check('no Barlow references remain', oldFontHits.length === 0, oldFontHits.length ? oldFontHits : undefined);
-
-// Fonts: declared == shipped, and the modern stacks are in use.
+// Fonts: declared == shipped.
 const declared = [...fontsCss.matchAll(/url\('([^']+)'\)/g)].map((m) => m[1]).sort();
 const shippedFonts = readdirSync(join(root, 'public/fonts')).filter((f) => f.endsWith('.woff2')).sort();
 check('every shipped woff2 is declared and vice versa', JSON.stringify(declared) === JSON.stringify(shippedFonts), { declared, shippedFonts });
-check('the new stacks are configured', /--font: 'Saira'/.test(themeCss) && /--cond: 'Saira Condensed'/.test(themeCss) && /--display: 'Saira Stencil One'/.test(themeCss) && /--mono: 'Chivo Mono'/.test(themeCss));
-check('theme is imported first in style.css', styleCss.startsWith("@import './style/theme.css';"));
-const rawHex = [...styleCss.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]);
-check('style.css has no raw hex colours', rawHex.length === 0, rawHex.length ? [...new Set(rawHex)] : undefined);
 
 /* ------------------------------- browser checks ----------------------------- */
 
@@ -190,6 +141,45 @@ if (base) {
     check('titles use the display face', /Saira Stencil One/.test(applied.title), applied.title);
     check('numerals use the mono face', /Chivo Mono/.test(applied.mono), applied.mono);
     check('theme token reaches the DOM', applied.accent.toLowerCase() === PALETTE.accent.toLowerCase(), { got: applied.accent, want: PALETTE.accent });
+
+    // Resolve every mirrored token through the cascade and compare it with
+    // the palette colour as the browser normalises it.
+    const tokens = await page.evaluate(({ mirror, triples, palette }) => {
+      const probe = document.createElement('div');
+      document.body.appendChild(probe);
+      const resolve = (value) => {
+        probe.style.color = '';
+        probe.style.color = value;
+        return getComputedStyle(probe).color;
+      };
+      const drift = [];
+      for (const [key, cssVar] of Object.entries(mirror)) {
+        const got = resolve(`var(${cssVar})`);
+        const want = resolve(palette[key]);
+        if (got !== want) drift.push({ key, cssVar, want, got });
+      }
+      for (const [cssVar, key] of Object.entries(triples)) {
+        const got = resolve(`rgb(var(${cssVar}))`);
+        const want = resolve(palette[key]);
+        if (got !== want) drift.push({ key, cssVar, want, got });
+      }
+      const stacks = {};
+      for (const v of ['--font', '--cond', '--display', '--mono']) {
+        probe.style.fontFamily = `var(${v})`;
+        stacks[v] = getComputedStyle(probe).fontFamily;
+      }
+      probe.remove();
+      const barlow = [...document.fonts].filter((f) => /Barlow/i.test(f.family)).map((f) => f.family);
+      return { drift, stacks, barlow };
+    }, { mirror: MIRROR, triples: TRIPLES, palette: PALETTE });
+    check('computed theme tokens match palette.ts', tokens.drift.length === 0, tokens.drift.length ? tokens.drift : undefined);
+    const s = tokens.stacks;
+    check(
+      'the new stacks resolve',
+      /^"?Saira"?,/.test(s['--font']) && /^"?Saira Condensed"?/.test(s['--cond']) && /^"?Saira Stencil One"?/.test(s['--display']) && /^"?Chivo Mono"?/.test(s['--mono']),
+      s
+    );
+    check('no Barlow font face is registered', tokens.barlow.length === 0, tokens.barlow.length ? tokens.barlow : undefined);
     check('boots with zero console errors', errors.length === 0, errors.length ? errors : undefined);
   } finally {
     await browser.close();

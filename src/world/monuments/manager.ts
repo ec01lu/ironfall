@@ -22,7 +22,6 @@ import { buildMonument } from './builder';
 import type {
   ActivityId,
   LootKind,
-  MonumentDef,
   MonumentEvent,
   MonumentFlag,
   MonumentInstance,
@@ -65,12 +64,6 @@ export interface MonumentHooks<E> {
   save?: MonumentSave | null;
   /** Keep this monument's garrison awake (e.g. its activity is running). */
   shouldHold?: (m: MonumentInstance) => boolean;
-  /**
-   * The host still owns the five mission monuments' static props (the legacy
-   * valley level). The manager then only places the extra monuments' meshes
-   * and loot, while keeping the mission data, flags and garrisons.
-   */
-  skipMissionProps?: boolean;
 }
 
 interface MonumentVisual {
@@ -135,8 +128,7 @@ export class MonumentManager<E = unknown> {
       const id = `${def.kind}@${site.id}`;
       const loot: MonumentLoot[] = [];
       let li = 0;
-      const legacyProps = this.hooks.skipMissionProps && !!def.activity;
-      for (const spawn of legacyProps ? [] : def.loot) {
+      for (const spawn of def.loot) {
         for (let i = 0; i < spawn.count; i++) {
           const a = hashAngle(id, li++);
           const d = p.site.radius * (0.25 + (li % 3) * 0.12);
@@ -202,7 +194,7 @@ export class MonumentManager<E = unknown> {
     this.scene.add(group);
     const colliderStart = this.collision.colliders.length;
     const builder = new LevelBuilder(this.hooks.ground, this.collision, group);
-    if (!(this.hooks.skipMissionProps && m.def.activity)) buildMonument(builder, m);
+    buildMonument(builder, m);
     builder.finalize();
     const lootMeshes = new Map<string, THREE.Group>();
     for (const loot of m.loot) lootMeshes.set(loot.id, this.buildLootMesh(group, loot));
@@ -265,7 +257,7 @@ export class MonumentManager<E = unknown> {
       // A running activity keeps its monument manned even from far away;
       // everything else streams purely on distance.
       const hold = this.hooks.shouldHold?.(m) ?? false;
-      if ((d <= activationRadius(m) || hold) && !m.active) this.activate(m);
+      if ((d <= activationRadius(m) || hold) && (!m.active || m.spawned.length < m.garrisonRemaining)) this.activate(m);
       else if (d > SLEEP_RADIUS && m.active && !hold) this.sleep(m);
       if (d <= m.radius && !this.inside.has(m.id)) {
         this.inside.add(m.id);
@@ -280,15 +272,16 @@ export class MonumentManager<E = unknown> {
 
   /** Wake one monument's garrison. */
   activate(m: MonumentInstance) {
-    if (m.active || m.cleared || m.garrisonRemaining <= 0) return;
+    if (m.cleared || m.garrisonRemaining <= 0) return;
     m.active = true;
     const living = m.spawned.length;
     const budget = Math.min(m.garrisonRemaining - living, MAX_ACTIVE_GARRISON - this.livingGarrison());
     if (budget <= 0) return;
+    const total = m.garrisonRemaining;
     const types: EnemyType[] = [];
     for (const g of m.def.garrison) for (let i = 0; i < g.count; i++) types.push(g.type);
-    for (let i = 0; i < budget; i++) {
-      const a = (i / Math.max(1, budget)) * Math.PI * 2 + hashAngle(m.id, i) * 0.4;
+    for (let i = living; i < living + budget; i++) {
+      const a = (i / Math.max(1, total)) * Math.PI * 2 + hashAngle(m.id, i) * 0.4;
       // Two thirds guard the ring from inside the capture flags; every third
       // soldier stands just outside as a reaction force that marches back in
       // when a flag is lost.
@@ -313,21 +306,6 @@ export class MonumentManager<E = unknown> {
     let n = 0;
     for (const m of this.monuments) n += m.spawned.length;
     return n;
-  }
-
-  /** A kill reported by the host's damage code. */
-  notifyKilled(e: E) {
-    for (const m of this.monuments) {
-      const i = (m.spawned as E[]).indexOf(e);
-      if (i < 0) continue;
-      m.spawned.splice(i, 1);
-      m.garrisonRemaining = Math.max(0, m.garrisonRemaining - 1);
-      if (m.garrisonRemaining <= 0 && !m.cleared) {
-        m.cleared = true;
-        this.hooks.onEvent?.({ type: 'cleared', monument: m });
-      }
-      return;
-    }
   }
 
   /* ---------------- queries ---------------- */
@@ -526,11 +504,5 @@ function hashAngle(id: string, i: number): number {
   return ((h >>> 0) / 4294967296) * Math.PI * 2;
 }
 
-/** Convenience: a monument's garrison entries, flattened. */
-export function garrisonTypes(def: MonumentDef): EnemyType[] {
-  const out: EnemyType[] = [];
-  for (const g of def.garrison) for (let i = 0; i < g.count; i++) out.push(g.type);
-  return out;
-}
 
 export { monumentDef, garrisonSize, lootCount, monumentOwner };

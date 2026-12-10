@@ -206,25 +206,23 @@ const wildlife = await page.evaluate(async () => {
   const alive0 = w.alive.length;
   const a = w.alive[0];
   if (!a) return { alive0, hit: false };
-  // Put it on the camera ray and squeeze the trigger.
+  // Put it on the camera ray, 6 m out: past arm's reach, well inside gun range.
   const dir = g.camera.getWorldDirection(new (a.pos.constructor)());
   a.pos.copy(g.camera.position).addScaledVector(dir, 6);
   a.pos.y = g.camera.position.y - 0.7;
   a.hp = 1;
   const before = g.inventory.count('jerky') + g.inventory.count('cloth');
-  g.input.locked = true;
-  // Drive the system directly: the headless software renderer may not paint a
-  // frame inside a short wait, but this is exactly what a frame would do.
-  for (let i = 0; i < 3; i++) {
-    g.input.mousePressed[0] = true;
-    g.survival.update(0.016, g);
-    g.input.mousePressed[0] = false;
-  }
+  // A swing only reaches arm's length, so the animal 6 m away is untouched.
+  g.meleeHitTest();
+  const punchedFromAfar = a.dead || a.hp < 1;
+  // The game's own hitscan with the held weapon brings it down.
+  g.hitscan(g.arsenal.current, dir);
   const after = g.inventory.count('jerky') + g.inventory.count('cloth');
   const species = a.species;
-  return { alive0, dead: a.dead, species, looted: after > before, before, after };
+  return { alive0, punchedFromAfar, dead: a.dead, species, looted: after > before, before, after };
 });
 assert('wildlife spawns in the world', wildlife.alive0 > 0, wildlife);
+assert('a melee swing does not reach an animal 6 m away', !wildlife.punchedFromAfar, wildlife);
 assert('a shot animal dies', wildlife.dead, wildlife);
 assert('hunting pays out meat and hide', wildlife.looted, wildlife);
 

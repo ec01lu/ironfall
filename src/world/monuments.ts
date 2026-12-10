@@ -66,11 +66,6 @@ export function setWorldMonuments(all: typeof WORLD_MONUMENTS) {
   WORLD_MONUMENTS = all;
 }
 
-/** The monument hosting an activity, if the layout has one. */
-export function activityMonument(id: ActivityId): MonumentDef | undefined {
-  return MONUMENTS.find((m) => m.activity === id);
-}
-
 /**
  * Every named place in the one open world. The FOB is home; the other four
  * carry an activity or loot. Positions come from the heightfield's landmark

@@ -25,7 +25,6 @@ const _shotFrom = new THREE.Vector3();
 const _shotTo = new THREE.Vector3();
 /** Reused candidate list for target picking (never grows across calls). */
 const _cands: Enemy[] = [];
-const byDistance = (a: Enemy, b: Enemy) => a.pos.distanceToSquared(b.pos) - b.pos.distanceToSquared(a.pos);
 
 /**
  * A friendly soldier who shadows the player, takes a firing position and
@@ -217,11 +216,12 @@ export class SquadMate {
       _cands.push(e);
     }
     if (!_cands.length) return null;
-    _cands.sort(byDistance);
+    const px = this.pos.x, pz = this.pos.z;
+    _cands.sort((a, b) => (a.pos.x - px) ** 2 + (a.pos.z - pz) ** 2 - ((b.pos.x - px) ** 2 + (b.pos.z - pz) ** 2));
     // Nearest visible wins; a hidden one only ever beats a visible target
     // 100 m further away, which cannot happen inside 46 m. Cap the raycasts
     // so a full garrison never turns one scan into dozens of LOS checks.
-    let fallback: Enemy | null = _cands[0];
+    const fallback: Enemy | null = _cands[0];
     for (let i = 0; i < _cands.length && i < 4; i++) {
       const e = _cands[i];
       if (this.canSee(e)) return e;

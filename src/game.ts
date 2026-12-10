@@ -1665,10 +1665,17 @@ export class Game {
   private hitscan(w: Weapon, dir: THREE.Vector3, muzzle?: THREE.Vector3, tracer = false) {
     const origin = this.camera.position.clone();
     const hit = this.raycastShot(origin, dir, 900);
+    const beast = this.survival.wildlife.rayHit(origin, dir, hit ? hit.dist : 900);
+    const falloffAt = (d: number) => 1 - clamp((d - w.def.falloffStart) / Math.max(1, w.def.falloffEnd - w.def.falloffStart), 0, 1) * (1 - w.def.falloffMin);
+    if (beast) {
+      if (tracer && muzzle) this.addTracer(muzzle, origin.clone().addScaledVector(dir, beast.t));
+      this.survival.wildlife.damage(beast.animal, w.def.damage * falloffAt(beast.t), dir, this);
+      return;
+    }
     if (!hit) return;
     if (tracer && muzzle) this.addTracer(muzzle, hit.point);
     if (hit.enemy) {
-      const falloff = 1 - clamp((hit.dist - w.def.falloffStart) / Math.max(1, w.def.falloffEnd - w.def.falloffStart), 0, 1) * (1 - w.def.falloffMin);
+      const falloff = falloffAt(hit.dist);
       const dmg = w.def.damage * falloff * (hit.part === 'head' ? w.def.headMult : 1);
       this.stats.hits++;
       this.stats.longestShot = Math.max(this.stats.longestShot, hit.dist);
@@ -1856,7 +1863,14 @@ export class Game {
           part = h.part;
         }
       }
-      const world = this.raycastWorld(b.pos, dir, bestDist);
+      const beast = this.survival.wildlife.rayHit(b.pos, dir, bestDist);
+      const world = this.raycastWorld(b.pos, dir, beast ? beast.t : bestDist);
+      if (beast && !world) {
+        this.survival.wildlife.damage(beast.animal, b.weapon.def.damage, dir, this);
+        this.effects.releaseTracer(b.tracer);
+        this.bullets.splice(i, 1);
+        continue;
+      }
       if (hitEnemy) {
         const point = _pt.copy(b.pos).addScaledVector(dir, bestDist);
         const dmg = b.weapon.def.damage * (part === 'head' ? b.weapon.def.headMult : 1);
@@ -1931,8 +1945,12 @@ export class Game {
       best = e;
       bestDist = dist;
     }
-    if (best) {
-      const dmg = this.meleeTool === 'hatchet' ? 58 : this.meleeTool === 'pickaxe' ? 42 : this.meleeTool === 'bare' ? 16 : 30;
+    const dmg = this.meleeTool === 'hatchet' ? 58 : this.meleeTool === 'pickaxe' ? 42 : this.meleeTool === 'bare' ? 16 : 30;
+    const beast = best ? null : this.survival.wildlife.rayHit(origin, dir, 3.0);
+    if (beast) {
+      this.survival.wildlife.damage(beast.animal, dmg, dir, this);
+      this.audio.impact('wood', 1, 0);
+    } else if (best) {
       const point = origin.clone().addScaledVector(dir, 1.7);
       this.effects.bloodBurst(point, dir);
       this.damageEnemy(best, dmg, false, point, dir, bestDist, this.meleeTool.toUpperCase());

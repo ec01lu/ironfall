@@ -30,9 +30,6 @@ export const WORLD_CONFIG: WorldConfig = {
   waterLevel: WATER_LEVEL,
 };
 
-/** One full day in seconds, for the optional internal clock. */
-const DAY_LENGTH = 600;
-
 export class GenWorld implements WorldApi {
   readonly config: WorldConfig;
   private tracker: ChunkTracker;
@@ -40,7 +37,6 @@ export class GenWorld implements WorldApi {
   private claimed = new Map<string, MonumentSite>();
   private siteCache: MonumentSite[] | null = null;
   private regions: ScatterRegion[] | null = null;
-  private clock = 0.5; // start at noon
 
   constructor(readonly hf: Heightfield, config: Partial<WorldConfig> = {}) {
     this.config = { ...WORLD_CONFIG, ...config };
@@ -140,19 +136,21 @@ export class GenWorld implements WorldApi {
     const diff = this.tracker.update(x, z);
     if (!diff.changed) return diff;
     for (const c of diff.unloaded) for (const consumer of this.consumers) consumer.onChunkUnload(c);
+    for (const c of diff.relod) {
+      for (const consumer of this.consumers) {
+        consumer.onChunkUnload(c);
+        consumer.onChunkLoad(c);
+      }
+    }
     for (const c of diff.loaded) for (const consumer of this.consumers) consumer.onChunkLoad(c);
     return diff;
   }
 
   /* ---------------- time ---------------- */
 
+  /** Noon until the host wires in the sky's real cycle. */
   timeOfDay() {
-    return this.clock;
-  }
-
-  /** Advance the internal clock; the sky owns the real cycle. */
-  tick(dt: number) {
-    this.clock = (this.clock + dt / DAY_LENGTH) % 1;
+    return 0.5;
   }
 }
 
