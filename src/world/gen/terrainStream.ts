@@ -534,8 +534,8 @@ export class TerrainStreamer {
       draws++;
       tris += m.geometry.index ? m.geometry.index.count / 3 : 0;
     }
-    draws += 4; // road, horizon, water, props (3)
-    tris += this.props.instanceCount * 30;
+    draws += 3 + this.props.drawCount; // road, horizon, water + the prop pools
+    tris += this.props.triangleCount;
     return {
       chunks: this.geoms.size,
       drawCalls: draws,

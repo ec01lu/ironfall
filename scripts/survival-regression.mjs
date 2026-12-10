@@ -240,13 +240,16 @@ const drop = await page.evaluate(async () => {
   d.y = d.groundY + 0.05; // skip the 6 s fall for the test
   for (let i = 0; i < 3; i++) d.update(0.016, g);
   const landed = d.landed;
-  const scrap0 = g.inventory.count('scrap');
+  // The crate rolls its loot table, so any granted item counts - scrap is only
+  // one line of it and can be skipped or capped by a full stack.
+  const bag = () => g.inventory.slots.map((s) => (s ? `${s.id}:${s.count}` : '')).join(',');
+  const bag0 = bag();
   g.player.pos.set(d.pos.x, g.player.pos.y, d.pos.z);
   for (let i = 0; i < 3; i++) d.update(0.016, g);
-  return { spawned, landed, opened: !d.active, scrapGain: g.inventory.count('scrap') - scrap0 };
+  return { spawned, landed, opened: !d.active, granted: bag() !== bag0 };
 });
 assert('a supply drop spawns and lands', drop.spawned && drop.landed, drop);
-assert('walking to the crate opens it', drop.opened && drop.scrapGain > 0, drop);
+assert('walking to the crate opens it and grants loot', drop.opened && drop.granted, drop);
 
 /* 8. Road loot and campfire comfort -------------------------------------- */
 const roadLoot = await page.evaluate(() => {

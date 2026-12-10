@@ -48,15 +48,17 @@ function paint(g: THREE.BufferGeometry, r: number, gr: number, b: number) {
   return g;
 }
 
-function treeGeometry() {
+function treeGeometry(far = false) {
   const parts: THREE.BufferGeometry[] = [];
-  const trunk = new THREE.CylinderGeometry(0.09, 0.17, 1.6, 5);
-  trunk.translate(0, 0.8, 0);
-  parts.push(paint(trunk, 0.26, 0.18, 0.11));
-  const c1 = new THREE.ConeGeometry(1.05, 2.2, 6);
+  if (!far) {
+    const trunk = new THREE.CylinderGeometry(0.09, 0.17, 1.6, 5);
+    trunk.translate(0, 0.8, 0);
+    parts.push(paint(trunk, 0.26, 0.18, 0.11));
+  }
+  const c1 = new THREE.ConeGeometry(1.05, 2.2, far ? 4 : 6);
   c1.translate(0, 2.2, 0);
   parts.push(paint(c1, 0.16, 0.31, 0.13));
-  const c2 = new THREE.ConeGeometry(0.72, 1.7, 6);
+  const c2 = new THREE.ConeGeometry(0.72, 1.7, far ? 4 : 6);
   c2.translate(0, 3.4, 0);
   parts.push(paint(c2, 0.2, 0.37, 0.15));
   const g = mergeGeometries(parts, false)!;
@@ -65,8 +67,8 @@ function treeGeometry() {
   return g;
 }
 
-function rockGeometry(rng: () => number) {
-  const g = new THREE.IcosahedronGeometry(1, 0);
+function rockGeometry(rng: () => number, far = false) {
+  const g = far ? new THREE.OctahedronGeometry(1, 0) : new THREE.IcosahedronGeometry(1, 0);
   const p = g.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
     const d = 0.7 + rng() * 0.5;
@@ -77,8 +79,8 @@ function rockGeometry(rng: () => number) {
   return g;
 }
 
-function bushGeometry(rng: () => number) {
-  const g = new THREE.IcosahedronGeometry(1, 0);
+function bushGeometry(rng: () => number, far = false) {
+  const g = far ? new THREE.OctahedronGeometry(1, 0) : new THREE.IcosahedronGeometry(1, 0);
   const p = g.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
     const d = 0.7 + rng() * 0.5;
@@ -118,10 +120,15 @@ function kindFor(biome: string, roll: number): PropKind {
 
 export class PropScatter {
   readonly group = new THREE.Group();
+  /** Near pools: full prop meshes. */
   private meshes: Record<PropKind, THREE.InstancedMesh>;
+  /** Far pools: the LOD twin of each kind. */
+  private farMeshes: Record<PropKind, THREE.InstancedMesh>;
   private perChunk = new Map<string, PropInstance[]>();
   private collided = new Set<string>();
   private seed: number;
+  /** Props nearer than this to the player keep the full mesh. */
+  static NEAR_DIST = 70;
 
   constructor(private hf: Heightfield, private collision: CollisionWorld, seed: number) {
     this.seed = seed;
@@ -132,14 +139,20 @@ export class PropScatter {
       rock: rockGeometry(rng),
       bush: bushGeometry(rng),
     };
-    const make = (kind: PropKind) => {
-      const m = new THREE.InstancedMesh(geos[kind], mat, CAPACITY[kind]);
+    const farGeos: Record<PropKind, THREE.BufferGeometry> = {
+      tree: treeGeometry(true),
+      rock: rockGeometry(rng, true),
+      bush: bushGeometry(rng, true),
+    };
+    const make = (kind: PropKind, far = false) => {
+      const m = new THREE.InstancedMesh(far ? farGeos[kind] : geos[kind], mat, CAPACITY[kind]);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      m.castShadow = kind !== 'bush';
+      // The sun shadow camera only spans 85m, and every far prop is past 70m.
+      m.castShadow = !far && kind !== 'bush';
       m.receiveShadow = true;
       m.frustumCulled = false;
       m.count = 0;
-      m.name = `props-${kind}`;
+      m.name = far ? `props-far-${kind}` : `props-${kind}`;
       // Per-instance tint keeps the low-poly shapes from looking cloned.
       const colors = new Float32Array(CAPACITY[kind] * 3);
       for (let i = 0; i < CAPACITY[kind]; i++) {
@@ -153,6 +166,7 @@ export class PropScatter {
       return m;
     };
     this.meshes = { tree: make('tree'), rock: make('rock'), bush: make('bush') };
+    this.farMeshes = { tree: make('tree', true), rock: make('rock', true), bush: make('bush', true) };
   }
 
   private key(c: ChunkInfo) {
@@ -255,10 +269,14 @@ export class PropScatter {
     // Drop pools for chunks that fell out of the near ring.
     for (const k of [...this.perChunk.keys()]) if (!near.has(k)) this.perChunk.delete(k);
     const counts: Record<PropKind, number> = { tree: 0, rock: 0, bush: 0 };
+    const farCounts: Record<PropKind, number> = { tree: 0, rock: 0, bush: 0 };
     for (const props of this.perChunk.values()) {
       for (const p of props) {
-        const mesh = this.meshes[p.kind];
-        const i = counts[p.kind];
+        // Near/far by distance: the far LOD keeps the silhouette and the tint.
+        const isNear = Math.hypot(p.x - centerX, p.z - centerZ) < PropScatter.NEAR_DIST;
+        const mesh = isNear ? this.meshes[p.kind] : this.farMeshes[p.kind];
+        const tally = isNear ? counts : farCounts;
+        const i = tally[p.kind];
         if (i >= CAPACITY[p.kind]) continue;
         _p.set(p.x, p.y, p.z);
         _q.setFromEuler(_e.set(0, p.rot, 0));
@@ -267,15 +285,17 @@ export class PropScatter {
         mesh.setMatrixAt(i, _m);
         _c.setRGB(p.tint[0], p.tint[1], p.tint[2]);
         mesh.setColorAt(i, _c);
-        counts[p.kind] = i + 1;
+        tally[p.kind] = i + 1;
       }
     }
     for (const kind of ['tree', 'rock', 'bush'] as PropKind[]) {
-      const m = this.meshes[kind];
-      m.count = counts[kind];
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-      m.computeBoundingSphere();
+      for (const [m, n] of [[this.meshes[kind], counts[kind]], [this.farMeshes[kind], farCounts[kind]]] as const) {
+        m.count = n;
+        m.visible = n > 0;
+        m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        m.computeBoundingSphere();
+      }
     }
   }
 
@@ -291,6 +311,26 @@ export class PropScatter {
   }
 
   get instanceCount() {
-    return this.meshes.tree.count + this.meshes.rock.count + this.meshes.bush.count;
+    let n = 0;
+    for (const m of [...Object.values(this.meshes), ...Object.values(this.farMeshes)]) n += m.count;
+    return n;
+  }
+
+  /** Pools that actually draw this frame (near + far). */
+  get drawCount() {
+    let n = 0;
+    for (const m of [...Object.values(this.meshes), ...Object.values(this.farMeshes)]) if (m.count > 0) n++;
+    return n;
+  }
+
+  /** Exact triangles across the near and far pools. */
+  get triangleCount() {
+    let t = 0;
+    for (const m of [...Object.values(this.meshes), ...Object.values(this.farMeshes)]) {
+      if (!m.count) continue;
+      const geo = m.geometry;
+      t += ((geo.index ? geo.index.count : geo.attributes.position.count) / 3) * m.count;
+    }
+    return t;
   }
 }
