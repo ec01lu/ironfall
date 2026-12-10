@@ -93,6 +93,25 @@ assert('nodes under 90m are near, nodes over 120m are far', split.nearRule === 0
 // 3. Triangle budget for the whole resource field.
 assert('resource field stays under its triangle budget', split.totalTris < 65000, { total: Math.round(split.totalTris), near: Math.round(split.nearTris), far: Math.round(split.farTris), budget: 65000 });
 
+// 3b. Props near/far split.
+const props = await page.evaluate(() => {
+  const g = window.game;
+  const ps = g.terrain.props;
+  const tri = (m) => ((m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3) * m.count;
+  const rows = {};
+  let total = 0;
+  for (const k of ['tree', 'rock', 'bush']) {
+    const n = ps.meshes[k];
+    const f = ps.farMeshes[k];
+    rows[k] = { near: n.count, far: f.count, nearTris: tri(n), farTris: tri(f), sharedMaterial: n.material === f.material, farNoShadow: !f.castShadow && f.receiveShadow };
+    total += tri(n) + tri(f);
+  }
+  return { rows, total };
+});
+assert('props have a near and a far pool for every kind', ['tree', 'rock', 'bush'].every((k) => props.rows[k].near > 0 && props.rows[k].far > 0), props.rows);
+assert('props far pools share the material and cast no shadow', ['tree', 'rock', 'bush'].every((k) => props.rows[k].sharedMaterial && props.rows[k].farNoShadow), {});
+assert('props stay under their triangle budget', props.total < 15000, { total: Math.round(props.total), budget: 15000 });
+
 // 4. Frame budgets (plain frame and the shadow-refresh frame).
 const frames = await page.evaluate(async () => {
   const g = window.game;
@@ -104,8 +123,8 @@ const frames = await page.evaluate(async () => {
   const s = [...ts].sort((a, b) => a - b);
   return { p50: s[10], max: s[s.length - 1] };
 });
-assert('frame triangles stay under budget (p50)', frames.p50 < 160000, { p50: frames.p50, budget: 160000 });
-assert('shadow-refresh frame stays under budget (max of 20)', frames.max < 200000, { max: frames.max, budget: 200000 });
+assert('frame triangles stay under budget (p50)', frames.p50 < 140000, { p50: frames.p50, budget: 140000 });
+assert('shadow-refresh frame stays under budget (max of 20)', frames.max < 165000, { max: frames.max, budget: 165000 });
 
 // 5. Gameplay: a node in the far pool still harvests.
 const harvest = await page.evaluate(async () => {
@@ -122,7 +141,8 @@ const harvest = await page.evaluate(async () => {
 });
 assert('a far-pool tree still harvests and fells', harvest.found && harvest.dead && harvest.active, harvest);
 
-console.log('CONSOLE ERRORS', errors.length, errors.slice(0, 8));
+console.log('CONSOLE ERRORS', errors.length);
+for (const e of [...new Set(errors)].slice(0, 10)) console.log('  ' + e);
 const failed = results.filter((r) => !r.ok);
 console.log(`RESULT ${results.length - failed.length}/${results.length} passed, ${errors.length} console errors`);
 await browser.close();
