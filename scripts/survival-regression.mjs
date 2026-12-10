@@ -137,9 +137,13 @@ const stream = await page.evaluate(() => {
   const inChunk = r.chunks.get(key).length;
   const prefix = `${cx}:${cz}:`;
   const keys = r.nodes.filter((n) => n.key.startsWith(prefix)).map((n) => n.key).sort();
+  // Instance buffers and the node list rebuild once per update(), the way
+  // the game loop drives them, so step one frame after each streaming event.
   r.unloadChunk(chunk);
+  r.update(0);
   const back = r.nodes.length;
   r.loadChunk(chunk);
+  r.update(0);
   const keys2 = r.nodes.filter((n) => n.key.startsWith(prefix)).map((n) => n.key).sort();
   const reloaded = r.chunks.has(key);
   return { key, inChunk, before, back, afterReload: r.nodes.length, reloaded, keys: keys.length, same: keys.length === keys2.length && keys.every((k, i) => k === keys2[i]), restored: r.nodes.length === before };

@@ -72,8 +72,9 @@ levels; monuments, garrisons and resources stream by distance around the player.
 
 ## What is in the build
 
-- **Procedural world** — a seeded heightfield with a mountain ring, ridges, dry wash, mesas and
-  the monument landmarks, a dynamic sky, and a day/night mood.
+- **Procedural world** — a seeded island heightfield with a coastline, inland lakes, mountain
+  highlands, a road corridor, ten biomes (coast, sand, scrub, forest, autumn, rock, tundra,
+  badlands, marsh, ash) and the monument landmarks, a dynamic sky, and a day/night cycle.
 - **Combat** — hitscan rifles/SMG/shotgun/revolver, projectile sniper with travel, drop,
   wind drift and zeroing; headshots with a quiet synthesized crunch, falloff, recoil, spread,
   muzzle flash, tracers, shell casings, hitmarkers and kill feed. Near misses suppress:
