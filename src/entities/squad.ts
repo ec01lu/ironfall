@@ -20,6 +20,11 @@ const _from = new THREE.Vector3();
 const _aim = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _goal = new THREE.Vector3();
+const _muzzle = new THREE.Vector3();
+const _shotFrom = new THREE.Vector3();
+const _shotTo = new THREE.Vector3();
+/** Reused candidate list for target picking (never grows across calls). */
+const _cands: Enemy[] = [];
 
 /**
  * A friendly soldier who shadows the player, takes a firing position and
@@ -57,6 +62,8 @@ export class SquadMate {
   private strafeDir = 1;
   private strafeTimer = 0;
   private kick = 0;
+  private seesTimer = 0;
+  private seesTarget = false;
   private slot: number;
 
   constructor(
@@ -201,20 +208,25 @@ export class SquadMate {
   }
 
   private pickTarget(enemies: Enemy[]) {
-    let best: Enemy | null = null;
-    let bestScore = Infinity;
+    _cands.length = 0;
     for (const e of enemies) {
       if (e.dead || e.removed || e.dormant) continue;
-      const d = Math.hypot(e.pos.x - this.pos.x, e.pos.z - this.pos.z);
-      if (d > 46) continue;
-      // Prefer visible targets, then the closest.
-      const score = d + (this.canSee(e) ? 0 : 100);
-      if (score < bestScore) {
-        bestScore = score;
-        best = e;
-      }
+      const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
+      if (dx * dx + dz * dz > 46 * 46) continue;
+      _cands.push(e);
     }
-    return best;
+    if (!_cands.length) return null;
+    const px = this.pos.x, pz = this.pos.z;
+    _cands.sort((a, b) => (a.pos.x - px) ** 2 + (a.pos.z - pz) ** 2 - ((b.pos.x - px) ** 2 + (b.pos.z - pz) ** 2));
+    // Nearest visible wins; a hidden one only ever beats a visible target
+    // 100 m further away, which cannot happen inside 46 m. Cap the raycasts
+    // so a full garrison never turns one scan into dozens of LOS checks.
+    const fallback: Enemy | null = _cands[0];
+    for (let i = 0; i < _cands.length && i < 4; i++) {
+      const e = _cands[i];
+      if (this.canSee(e)) return e;
+    }
+    return fallback;
   }
 
   update(dt: number, player: Player, enemies: Enemy[], fire: (shot: SquadShot) => void) {
@@ -225,13 +237,22 @@ export class SquadMate {
       this.scanTimer -= dt;
       if (this.scanTimer <= 0) {
         this.scanTimer = 0.24 + Math.random() * 0.12;
+        const prev = this.target;
         this.target = this.pickTarget(enemies);
+        if (this.target !== prev) this.seesTimer = 0;
       }
       if (this.target && (this.target.dead || this.target.removed || this.target.dormant)) this.target = null;
     }
     const t = this.target;
     const distT = t ? Math.hypot(t.pos.x - this.pos.x, t.pos.z - this.pos.z) : Infinity;
-    const seesT = t ? this.canSee(t) : false;
+    // LOS is a raycast pair; refresh it a few times a second, not every frame.
+    this.seesTimer -= dt;
+    if (!t) this.seesTarget = false;
+    else if (this.seesTimer <= 0) {
+      this.seesTimer = 0.12 + Math.random() * 0.06;
+      this.seesTarget = this.canSee(t);
+    }
+    const seesT = t ? this.seesTarget : false;
 
     // ---- movement: revive, engage, follow the player, or hold ------------
     let goal: THREE.Vector3 | null = null;
@@ -334,12 +355,12 @@ export class SquadMate {
   }
 
   private shoot(t: Enemy, dist: number, fire: (shot: SquadShot) => void) {
-    const from = this.muzzleWorld(new THREE.Vector3());
+    const from = this.muzzleWorld(_muzzle);
     t.chest(_aim);
     const dir = _dir.copy(_aim).sub(from).normalize();
     const spread = clamp(0.16 + dist / 160, 0.16, 0.6);
     const hit = Math.random() < clamp(0.92 - dist / 55, 0.2, 0.85);
-    const to = _aim.clone();
+    const to = _shotTo.copy(_aim);
     if (hit) {
       to.x += (Math.random() - 0.5) * 0.3;
       to.y += (Math.random() - 0.5) * 0.3;
@@ -351,7 +372,8 @@ export class SquadMate {
       to.z += (Math.random() - 0.5) * spread * 20;
     }
     this.kick = 1;
-    fire({ from, to, enemy: hit ? t : null, dmg: hit ? 9 + Math.random() * 5 : 0, dist });
+    // The game clones from/to before the next frame, so scratch vectors are safe.
+    fire({ from: _shotFrom.copy(from), to, enemy: hit ? t : null, dmg: hit ? 9 + Math.random() * 5 : 0, dist });
   }
 
   dispose(scene: THREE.Scene) {

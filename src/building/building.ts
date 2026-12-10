@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CollisionWorld } from '../core/collision';
 import { woodTexture, spriteTexture } from '../core/textures';
 import { Heightfield } from '../world/heightfield';
+import { createWorldApi, WorldApi } from '../world/api';
 import { clamp, clamp01 } from '../core/utils';
 import { Player } from '../entities/player';
 
@@ -189,12 +190,17 @@ export class BuildingSystem {
   private ghostMat: THREE.MeshBasicMaterial;
   private time = 0;
 
+  /** Ground source: the shared world when the lead passes it, else the valley stub. */
+  private world: WorldApi;
+
   constructor(
     private scene: THREE.Scene,
-    private hf: Heightfield,
+    hf: Heightfield,
     private collision: CollisionWorld,
     private onShadowDirty: () => void = () => {},
+    world?: WorldApi,
   ) {
+    this.world = world ?? createWorldApi(hf);
     this.mat = new THREE.MeshStandardMaterial({
       map: woodTexture(),
       vertexColors: true,
@@ -262,9 +268,11 @@ export class BuildingSystem {
     let tx = player.pos.x + fx * 4.2;
     let tz = player.pos.z + fz * 4.2;
     let rot = 0;
-    let y = this.hf.height(tx, tz);
+    let y = this.groundHeight(tx, tz);
     /** Foundation height the piece is anchored to, when it snaps to one. */
     let anchorY: number | null = null;
+    /** True when the terrain under a foundation is too broken to build on. */
+    let steep = false;
 
     if (type === 'foundation') {
       // Foundations live on a 4 m grid and inherit the height of any adjacent
@@ -277,12 +285,17 @@ export class BuildingSystem {
         y = neighbour.y;
         anchorY = neighbour.y;
       } else {
-        // Sit on the high corner so the slab never sinks into a slope.
-        y = Math.max(
-          this.hf.height(cx, cz),
-          this.hf.height(cx - 2, cz - 2), this.hf.height(cx + 2, cz - 2),
-          this.hf.height(cx - 2, cz + 2), this.hf.height(cx + 2, cz + 2),
-        ) + 0.02;
+        // Sit on the high corner so the slab never sinks into a slope, but
+        // refuse a spot where the span would leave a corner floating in air.
+        const corners = [
+          this.groundHeight(cx, cz),
+          this.groundHeight(cx - 2, cz - 2), this.groundHeight(cx + 2, cz - 2),
+          this.groundHeight(cx - 2, cz + 2), this.groundHeight(cx + 2, cz + 2),
+        ];
+        const hi = Math.max(...corners);
+        const lo = Math.min(...corners);
+        steep = hi - lo > 1.6;
+        y = hi + 0.02;
       }
     } else if (type === 'wall' || type === 'doorway') {
       // If the player is standing on a foundation, build on that foundation's
@@ -319,7 +332,7 @@ export class BuildingSystem {
           rot = 0;
         }
         const base = this.foundationAt(cx, cz) ?? this.foundationAt(ax, az);
-        y = base ? base.y + 0.18 : this.hf.height(tx, tz);
+        y = base ? base.y + 0.18 : this.groundHeight(tx, tz);
         if (base) anchorY = base.y;
       }
     } else if (type === 'ceiling') {
@@ -328,31 +341,31 @@ export class BuildingSystem {
       const cz = pf ? pf.z : Math.round(tz / 4) * 4;
       tx = cx; tz = cz; rot = 0;
       const f = pf ?? this.foundationAt(cx, cz);
-      y = f ? f.y + 2.98 : this.hf.height(cx, cz) + 2.78;
+      y = f ? f.y + 2.98 : this.groundHeight(cx, cz) + 2.78;
       if (f) anchorY = f.y;
     } else if (type === 'barricade') {
       tx = Math.round(tx / 2) * 2;
       tz = Math.round(tz / 2) * 2;
       rot = Math.round(player.yaw / (Math.PI / 2)) * (Math.PI / 2);
       const f = this.foundationAt(Math.round(tx / 4) * 4, Math.round(tz / 4) * 4);
-      y = f ? f.y + 0.18 : this.hf.height(tx, tz);
+      y = f ? f.y + 0.18 : this.groundHeight(tx, tz);
       if (f) anchorY = f.y;
     } else {
       tx = Math.round(tx * 2) / 2;
       tz = Math.round(tz * 2) / 2;
       rot = Math.round(player.yaw / (Math.PI / 4)) * (Math.PI / 4);
       const f = this.foundationAt(Math.round(tx / 4) * 4, Math.round(tz / 4) * 4);
-      y = f ? f.y + 0.18 : this.hf.height(tx, tz);
+      y = f ? f.y + 0.18 : this.groundHeight(tx, tz);
       if (f) anchorY = f.y;
     }
 
-    const slope = this.hf.slope(tx, tz);
+    const slope = this.groundSlope(tx, tz);
     const dist = Math.hypot(tx - player.pos.x, tz - player.pos.z);
     // A target must be reachable, on buildable ground, and not buried or
     // floating far above/below the player. A piece anchored to a foundation is
     // measured against that foundation, not the terrain underfoot.
     const refY = anchorY !== null ? anchorY + 0.2 : player.pos.y;
-    let valid = slope < 0.55 && dist < 9 && Math.abs(y - refY) < (type === 'ceiling' ? 3.6 : 2.6);
+    let valid = !steep && slope < 0.55 && dist < 9 && Math.abs(y - refY) < (type === 'ceiling' ? 3.6 : 2.6);
     if (this.pieceAt(type, tx, tz, rot, y)) valid = false;
     this.target = { x: tx, z: tz, y, rot, valid };
     this.ghost.position.set(tx, y, tz);
@@ -488,5 +501,20 @@ export class BuildingSystem {
     }
     this.selected = null;
     this.setSelected(null);
+  }
+
+  /** Terrain height from the shared world contract. */
+  private groundHeight(x: number, z: number) {
+    return this.world.heightAt(x, z);
+  }
+
+  /** 0 flat .. 1 cliff, from the shared world contract. */
+  private groundSlope(x: number, z: number) {
+    return this.world.slopeAt(x, z);
+  }
+
+  /** True when a placed campfire sits within radius of a point. */
+  nearCampfire(pos: { x: number; z: number }, radius = 5) {
+    return this.pieces.some((p) => p.type === 'campfire' && Math.hypot(p.x - pos.x, p.z - pos.z) < radius);
   }
 }

@@ -5,6 +5,7 @@
 //   3. the arsenal keeps a flat weapon list instead of rebuilding it per frame
 //   4. vehicles stay merged (the round-6 draw-call diet)
 //   5. the bullet / tracer loop runs with no new vectors per frame
+//   6. the perf overlay opens with ?perf=1, toggles with F3 and reports numbers
 // Plus: the built game starts all three operations with zero console errors.
 //
 // Needs a running build and Google Chrome. Start one first, e.g.:
@@ -14,6 +15,7 @@
 import { chromium } from 'playwright';
 
 const URL = process.env.GAME_URL || 'http://localhost:4173';
+const PERF_URL = URL + (URL.includes('?') ? '&' : '?') + 'perf=1';
 const errors = [];
 const results = [];
 const assert = (name, ok, detail) => {
@@ -32,8 +34,29 @@ page.on('console', (m) => {
   if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 200));
 });
 page.on('requestfailed', (r) => errors.push('requestfailed: ' + r.url()));
-await page.goto(URL, { waitUntil: 'networkidle' });
-await page.waitForFunction(() => window.game && window.game.state !== 'loading', null, { timeout: 120000 });
+await page.goto(PERF_URL, { waitUntil: 'networkidle' });
+await page.waitForFunction(() => window.game && window.game.state !== 'loading' && window.ironfallPerf, null, { timeout: 120000 });
+
+// 0. Perf overlay: ?perf=1 opens it, F3 toggles it, and it reports live numbers.
+const overlay = () =>
+  page.evaluate(() => {
+    const el = document.getElementById('perf-overlay');
+    return { present: !!el, display: el ? getComputedStyle(el).display : 'missing', text: el?.textContent ?? '' };
+  });
+let ov = await overlay();
+assert('?perf=1 opens the perf overlay', ov.present && ov.display !== 'none', ov.display);
+await page.waitForTimeout(800);
+ov = await overlay();
+assert(
+  'perf overlay reports draws, triangles and update ms',
+  /draws \d+/.test(ov.text) && /tris \d+k/.test(ov.text) && /cpu update/.test(ov.text),
+  ov.text.split('\n').slice(0, 3)
+);
+await page.keyboard.press('F3');
+assert('F3 hides the perf overlay', (await overlay()).display === 'none');
+await page.keyboard.press('F3');
+assert('F3 shows the perf overlay again', (await overlay()).display !== 'none');
+await page.keyboard.press('F3'); // leave it off for the rest of the suite
 
 // 0. All three operations start clean (kilo, night raid, last stand).
 for (const op of ['kilo', 'blackout', 'laststand']) {

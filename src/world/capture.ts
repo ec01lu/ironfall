@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Heightfield } from './heightfield';
+import { Heightfield, LOCATIONS } from './heightfield';
+import { MONUMENTS } from './monuments';
 
 export type CaptureOwner = 'player' | 'enemy';
 
@@ -27,12 +28,14 @@ const BLEED_PER_FLAG = 0.7;
 /** Game seconds needed to swing a flag from one end of the bar to the other. */
 const CAPTURE_SECONDS = 10;
 
-/** Conquest flags for Night Raid: the checkpoint, Outpost Kilo and the village. */
-export const NIGHT_RAID_FLAGS: CaptureDef[] = [
-  { id: 'A', label: 'CHECKPOINT', x: 68, z: -8, radius: 18 },
-  { id: 'B', label: 'OUTPOST KILO', x: 0, z: -60, radius: 22 },
-  { id: 'C', label: 'VILLAGE DEPOT', x: 160, z: -48, radius: 18 },
-];
+/**
+ * Conquest flags, read from the live monument layout: every monument that
+ * carries flags contributes its own (checkpoint, Outpost Kilo, village depot).
+ * Nothing here is a fixed coordinate any more.
+ */
+export function conquestFlags(): CaptureDef[] {
+  return MONUMENTS.filter((m) => m.flags?.length).flatMap((m) => m.flags!);
+}
 
 /**
  * Ground ring that follows the heightfield instead of floating on one plane.
@@ -181,10 +184,18 @@ export class CaptureNetwork {
 
   update(dt: number, player: { x: number; z: number; dead: boolean }, enemies: { pos: { x: number; z: number }; dead: boolean }[]): CaptureTick {
     const tick: CaptureTick = { captured: null, lost: null, victory: false };
+    // Squared-distance checks: no hypot, no per-point closure, no reduce.
     for (const p of this.points) {
-      const inside = (x: number, z: number) => Math.hypot(x - p.def.x, z - p.def.z) <= p.def.radius;
-      const enemiesInside = enemies.reduce((n, e) => n + (e.dead || !inside(e.pos.x, e.pos.z) ? 0 : 1), 0);
-      const flipped = p.update(dt, !player.dead && inside(player.x, player.z), enemiesInside);
+      const r2 = p.def.radius * p.def.radius;
+      let enemiesInside = 0;
+      for (const e of enemies) {
+        if (e.dead) continue;
+        const dx = e.pos.x - p.def.x, dz = e.pos.z - p.def.z;
+        if (dx * dx + dz * dz <= r2) enemiesInside++;
+      }
+      const px = player.x - p.def.x, pz = player.z - p.def.z;
+      const playerInside = !player.dead && px * px + pz * pz <= r2;
+      const flipped = p.update(dt, playerInside, enemiesInside);
       if (flipped) {
         if (p.owner === 'player') tick.captured = p;
         else tick.lost = p;

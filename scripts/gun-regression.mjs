@@ -68,9 +68,9 @@ const starter = await page.evaluate(async () => {
 });
 await page.waitForTimeout(800);
 
-// 1. Starter kit: revolver in hand, rock in the melee slot.
+// 1. Starter kit: revolver owned, bare hands in the melee slot.
 assert('starter weapon is the revolver', starter.current === 'revolver' && starter.owned.length === 1 && starter.owned[0] === 'revolver', starter);
-assert('starter melee slot is the rock', starter.hotbar0 === 'melee' && starter.hotbar0id === 'rock', starter);
+assert('starter melee slot is bare hands', starter.hotbar0 === 'melee' && starter.hotbar0id === 'bare', starter);
 assert('every weapon has a rig and a sight marker', starter.rigs.length === 7 && starter.sights, starter.rigs);
 
 // 2. Sight alignment. At full ADS the aim point must sit on the camera axis:

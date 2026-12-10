@@ -65,7 +65,8 @@ const frozen = await page.evaluate((before) => {
 }, open);
 assert('M opens the monument map', frozen.open && frozen.mapOpen, frozen);
 assert('the world is frozen under the map', frozen.still, frozen);
-await page.waitForTimeout(1600);
+// Poll: one software-rendered frame can take seconds.
+await page.waitForFunction(() => !window.game.mapOpen, null, { timeout: 30000 }).catch(() => {});
 const closed = await page.evaluate(() => ({
   open: !document.getElementById('worldmap').classList.contains('hidden'),
   mapOpen: window.game.mapOpen,
@@ -112,7 +113,8 @@ const guards = await page.evaluate(() => {
   g.debug.press('Escape');
   return null;
 });
-await page.waitForTimeout(1600);
+// Escape is handled on the next frame; poll for it.
+await page.waitForFunction(() => !window.game.mapOpen, null, { timeout: 30000 }).catch(() => {});
 const esc = await page.evaluate(() => {
   const g = window.game;
   const out = { state: g.state, paused: g.paused, mapOpen: g.mapOpen, hidden: document.getElementById('worldmap').classList.contains('hidden') };
@@ -147,7 +149,8 @@ await page.evaluate(() => {
   g.debug.spawnTarget(-6, 8, 'heavy');    // behind-left
   g.debug.spawnTarget(0, -80, 'grunt');   // outside the 60 m ring
 });
-await page.waitForTimeout(1800);
+// Poll for a frame: software rendering can take seconds per frame.
+await page.waitForFunction(() => document.querySelectorAll('#compass-contacts .comp-contact').length >= 3, null, { timeout: 30000 }).catch(() => {});
 const radar = await page.evaluate(() => {
   const notches = [...document.querySelectorAll('#compass-contacts .comp-contact')].map((e) => ({
     left: e.style.left, edge: e.classList.contains('edge'), elite: e.classList.contains('elite'),
@@ -191,7 +194,8 @@ await page.evaluate(() => {
   e.dormant = true;
   e.alertTo(g.player.pos.clone(), true);
 });
-await page.waitForTimeout(1800);
+// Poll for the HUD to catch up with the next frame.
+await page.waitForFunction(() => document.querySelectorAll('#compass-contacts .comp-contact').length === 1, null, { timeout: 30000 }).catch(() => {});
 const combatDormant = await page.evaluate(() => {
   const g = window.game;
   const e = g.enemies.find((x) => !x.dead);

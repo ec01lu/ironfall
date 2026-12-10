@@ -12,15 +12,18 @@ import { CollisionWorld, Surface } from './core/collision';
 import { AudioEngine } from './core/audio';
 
 import { Heightfield, LOCATIONS, PLAY_RADIUS } from './world/heightfield';
-import { buildTerrain } from './world/terrain';
+import { createWorldApi, WorldApi } from './world/api';
+import { buildTerrain, TerrainStreamer } from './world/terrain';
 import { Sky } from './world/sky';
 import { Level } from './world/outpost';
 import { ResourceField } from './world/resources';
+import { SurvivalSystem } from './survival/survival'; // survival-hook: wildlife, drops, campfire comfort
 import {
   ACTIVITIES, ActivityId, ActivityState, ActivityStates, activitiesComplete, activityById,
-  freshActivities, MONUMENTS, MonumentDef,
+  freshActivities, MONUMENTS, MonumentDef, setMonumentLayout, setWorldMonuments,
 } from './world/monuments';
-import { CaptureNetwork, CaptureSave, CAPTURE_TICKETS, NIGHT_RAID_FLAGS } from './world/capture';
+import { CaptureNetwork, CaptureSave, CAPTURE_TICKETS, conquestFlags } from './world/capture';
+import { MISSION_MONUMENTS, MonumentEvent, MonumentInstance, MonumentLoot, MonumentManager, MonumentSave } from './world/monuments/index';
 
 import { Player } from './entities/player';
 import { Arsenal, Weapon, WeaponId, WEAPONS } from './entities/weapon';
@@ -33,7 +36,7 @@ import { Effects } from './fx/effects';
 import { HUD, GameSettings, HotSlot, KitView, ContactView, CONTACT_RANGE } from './ui/hud';
 import { OpticOverlay } from './ui/optic';
 import { WorldMap, WorldMapData } from './ui/worldmap';
-import { WEAPON_ICON, iconSvg } from './items/icons';
+import { WEAPON_ICON, MELEE_ICONS, iconSvg } from './items/icons';
 import { Inventory } from './items/inventory';
 import { Hotbar, HotbarEntry, MeleeId } from './items/hotbar';
 import { AMMO_FOR, ITEMS, ItemId, START_INVENTORY } from './items/items';
@@ -131,10 +134,16 @@ export class Game {
   optic = new OpticOverlay();
   audio = new AudioEngine();
   hf = new Heightfield();
+  terrain!: TerrainStreamer;
+  /** Shared open-world contract; the world lane grows the real implementation. */
+  world: WorldApi = createWorldApi(this.hf);
+  /** Named places in the world, for the map, saves and debug tooling. */
+  readonly locations = LOCATIONS;
   collision = new CollisionWorld();
   sky!: Sky;
   level!: Level;
   resources!: ResourceField;
+  survival!: SurvivalSystem; // survival-hook
   building!: BuildingSystem;
   player!: Player;
   viewmodel!: ViewModel;
@@ -156,6 +165,9 @@ export class Game {
   private readonly SELF_REPAIR_TIME = 4;
   /** Conquest flags for assault deployments (null in the other modes). */
   private capture: CaptureNetwork | null = null;
+  /** The monument layer built on the shared world contract. */
+  monuments!: MonumentManager<Enemy>;
+  private monumentSave: MonumentSave | null = null;
   lootBags: LootBag[] = [];
   crates: LootCrate[] = [];
   vehicles: Vehicle[] = [];
@@ -171,7 +183,7 @@ export class Game {
   buildMode = false;
   selectedSlot = 3;
   mode: 'gun' | 'melee' = 'gun';
-  meleeTool: MeleeId = 'rock';
+  meleeTool: MeleeId = 'bare';
   meleeSwinging = false;
   meleeT = 0;
   meleeHit = false;
@@ -329,12 +341,7 @@ export class Game {
     });
 
     this.hud.init({
-      onDeploy: () => this.hud.openDeploy(),
-      onStart: () => {
-        // The open world has one mood; deployment is a briefing, not a shop.
-        this.sky.setMood('day');
-        this.startNew();
-      },
+      onStart: () => this.startNew(),
       onContinue: () => this.loadGame(),
       onResume: () => this.resume(),
       onAbort: () => this.toMenu(true),
@@ -351,22 +358,25 @@ export class Game {
     this.hud.setLoading(0.14, 'SCULPTING KILO VALLEY');
     await frameWait();
     this.sky = new Sky(this.scene, this.renderer);
+    // The day/night clock lives in the sky; the world contract reads it.
+    this.world.timeOfDay = () => this.sky.timeOfDay;
 
     this.hud.setLoading(0.3, 'GROWING SCRUB AND ROCK');
     await frameWait(16);
-    buildTerrain(this.scene, this.hf, this.collision);
+    this.terrain = buildTerrain(this.scene, this.hf, this.collision);
 
     this.hud.setLoading(0.5, 'RAISING OUTPOST KILO');
     await frameWait();
-    this.level = new Level(this.hf, this.collision, this.scene);
+    this.level = new Level(this.hf, this.collision, this.scene, false);
 
     this.hud.setLoading(0.66, 'SCATTERING HARVESTABLES');
     await frameWait();
-    this.resources = new ResourceField(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty());
+    this.resources = new ResourceField(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world); // survival-hook: shared world for scatter
 
     this.hud.setLoading(0.78, 'PREPARING FIELD KIT');
     await frameWait();
-    this.building = new BuildingSystem(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty());
+    this.building = new BuildingSystem(this.scene, this.hf, this.collision, () => this.sky?.markShadowDirty(), this.world); // survival-hook: shared world for ground
+    this.survival = new SurvivalSystem(this.scene); // survival-hook: wildlife and supply drops
     this.player = new Player(this.hf, this.collision, this.camera);
     this.player.spawn(LOCATIONS.spawn.x + 2, LOCATIONS.spawn.z + 10, 0.09);
     this.effects = new Effects(this.scene, () => this.player.camera.position);
@@ -382,10 +392,7 @@ export class Game {
     this.arsenal.allowed = this.unlocked;
     this.wireArsenal();
     this.worldMap = new WorldMap();
-    this.fuelCellMeshes = [
-      this.scene.getObjectByName('fuelcell')!,
-      this.scene.getObjectByName('fuelcellGlow')!,
-    ].filter(Boolean);
+    this.fuelCellMeshes = [];
     this.createRelay();
     this.createWaterMarks();
     this.mergeStaticScene();
@@ -555,7 +562,7 @@ export class Game {
     this.worldMap?.close();
     this.mapOpen = false;
     this.mode = 'melee';
-    this.meleeTool = 'rock';
+    this.meleeTool = 'bare';
     this.selectedHotbar = 0;
     this.selectedSlot = 0;
     this.player.scoped = false;
@@ -590,18 +597,19 @@ export class Game {
     this.arsenal.current.mag = this.arsenal.current.def.magSize;
     this.arsenal.currentIndex = 0;
     this.hotbar = new Hotbar();
-    this.hotbar.assign(0, { kind: 'melee', id: 'rock' });
+    this.hotbar.assign(0, { kind: 'melee', id: 'bare' });
     this.hotbar.assign(1, { kind: 'weapon', id: 'revolver' });
     this.hotbar.onChange = () => this.syncHudNow();
     this.threat = this.computeThreat();
 
     for (const m of this.fuelCellMeshes) m.visible = true;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee('rock', true);
+    this.showMeleeRig(true);
     if (this.relayBeacon) this.relayBeacon.material = this.relayBeacon.material;
-    if (this.sky) this.sky.setMood('day');
-    this.player.spawn(LOCATIONS.spawn.x, LOCATIONS.spawn.z, 0.3);
+    const spawn = this.world.spawn();
+    this.player.spawn(spawn.x, spawn.z, 0.3);
     this.player.health = 100;
+    this.setupMonuments();
     this.spawnGarrison();
     this.createLootCrates();
     this.setupCapture();
@@ -622,6 +630,7 @@ export class Game {
   }
 
   private startNewCore(primary?: WeaponId, secondary?: WeaponId) {
+    this.monumentSave = null;
     this.resetWorld();
     if (primary) this.grantWeapon(primary, true);
     if (secondary) this.grantWeapon(secondary, false);
@@ -648,7 +657,9 @@ export class Game {
     if (this.state !== 'playing' && this.state !== 'paused' && this.state !== 'dead') return;
     try {
       const data = {
-        v: 3,
+        v: 4,
+        seed: this.world.config.seed,
+        extent: this.world.config.extent,
         px: this.player.pos.x, py: this.player.pos.y, pz: this.player.pos.z,
         yaw: this.player.yaw, pitch: this.player.pitch,
         health: this.player.health,
@@ -686,6 +697,7 @@ export class Game {
         windAngle: this.windAngle,
         windStrength: this.windStrength,
         cap: this.capture ? this.capture.serialize() : null,
+        monuments: this.monuments ? this.monuments.serialize() : null,
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
     } catch {
@@ -711,6 +723,7 @@ export class Game {
       return;
     }
     this.audio.init();
+    this.monumentSave = data.monuments ?? null;
     this.resetWorld();
     this.inventory.load(data.inv ?? []);
     this.inventory.onChange = () => this.syncHudNow();
@@ -720,13 +733,19 @@ export class Game {
     this.arsenal.allowed = this.unlocked;
     for (const w of Object.values(this.arsenal.weapons)) w.mag = data.mags?.[w.def.id] ?? (this.unlocked.has(w.def.id) ? w.def.magSize : 0);
     this.hotbar.restore(data.hotbar);
+    // Older saves spawned with a rock; bare hands replaced it.
+    for (let i = 0; i < Hotbar.SIZE; i++) {
+      const e = this.hotbar.get(i);
+      if (e?.kind === 'melee' && e.id === 'rock') this.hotbar.slots[i] = { kind: 'melee', id: 'bare' };
+    }
     if (!this.hotbar.slots.some(Boolean)) {
-      this.hotbar.assign(0, { kind: 'melee', id: 'rock' });
+      this.hotbar.assign(0, { kind: 'melee', id: 'bare' });
       this.hotbar.assign(1, { kind: 'weapon', id: 'revolver' });
     }
     this.hotbar.onChange = () => this.syncHudNow();
     this.selectedHotbar = clamp(data.slot ?? 0, 0, 5);
-    this.meleeTool = (data.melee as MeleeId) ?? 'rock';
+    this.meleeTool = (data.melee as MeleeId) ?? 'bare';
+    if (this.meleeTool === 'rock') this.meleeTool = 'bare';
     this.mode = data.mode === 'melee' ? 'melee' : 'gun';
     const cur = data.weapon as WeaponId | undefined;
     if (cur && this.unlocked.has(cur)) this.arsenal.current = this.arsenal.weapons[cur];
@@ -772,7 +791,7 @@ export class Game {
     this.player.pitch = data.pitch ?? 0;
     this.player.health = Math.max(35, data.health ?? 100);
     this.spawnSquad();
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
     this.threat = this.computeThreat();
     this.applyThreat();
@@ -945,6 +964,8 @@ export class Game {
 
   private mapData(): WorldMapData {
     return {
+      extent: this.world.config.extent,
+      roads: this.world.roads(),
       player: { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw },
       enemies: this.enemies.filter((e) => !e.dead).map((e) => ({ x: e.pos.x, z: e.pos.z })),
       activities: { ...this.activities },
@@ -1094,15 +1115,24 @@ export class Game {
     return this.settings.sensitivity * mul;
   }
 
-  /** Only the rock is guaranteed; the hatchet and pickaxe are crafted or found. */
+  /** Bare hands are always with you; the hatchet and pickaxe are crafted or found. */
   hasMelee(id: MeleeId) {
-    return id === 'rock' || this.inventory.count(id) > 0;
+    return id === 'bare' || (id !== 'rock' && this.inventory.count(id) > 0);
   }
 
   private ownedMelee(): MeleeId[] {
-    const list: MeleeId[] = ['rock'];
+    const list: MeleeId[] = ['bare'];
     for (const id of ['hatchet', 'pickaxe'] as const) if (this.inventory.count(id) > 0) list.push(id);
     return list;
+  }
+
+  /**
+   * Show the melee rig for what is in hand. Bare hands have no rig yet, so
+   * hide every tool rather than drawing a rock the player does not have.
+   */
+  private showMeleeRig(active: boolean) {
+    if (this.meleeTool === 'bare') this.viewmodel.setMelee('bare', active); // survival-hook: bare-hands rig
+    else this.viewmodel.setMelee(this.meleeTool, active);
   }
 
   selectMelee() {
@@ -1114,7 +1144,7 @@ export class Game {
     this.player.scoped = false;
     this.player.adsT = 0;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee(this.meleeTool, true);
+    this.showMeleeRig(true);
     this.audio.weaponSwitch();
     this.syncHudNow();
   }
@@ -1148,7 +1178,7 @@ export class Game {
     this.selectedSlot = slot >= 0 ? slot : 0;
     if (slot >= 0) this.selectedHotbar = slot;
     this.viewmodel.setVisible(true);
-    this.viewmodel.setMelee(this.meleeTool, false);
+    this.showMeleeRig(false);
     this.arsenal.select(id);
     this.viewmodel.activate(id);
     this.audio.weaponSwitch();
@@ -1174,7 +1204,7 @@ export class Game {
     const i = owned.indexOf(this.meleeTool);
     this.meleeTool = owned[(i + 1) % owned.length];
     this.hotbar.assign(0, { kind: 'melee', id: this.meleeTool });
-    this.viewmodel.setMelee(this.meleeTool, this.mode === 'melee');
+    this.showMeleeRig(this.mode === 'melee');
     this.audio.weaponSwitch();
     this.syncHudNow();
   }
@@ -1280,7 +1310,7 @@ export class Game {
     this.hud.closeBuildDock();
     this.viewmodel.setVisible(true);
     this.mode = 'gun';
-    this.viewmodel.setMelee(this.meleeTool, false);
+    this.showMeleeRig(false);
     this.viewmodel.activate(this.arsenal.current.def.id);
   }
 
@@ -1305,6 +1335,8 @@ export class Game {
       if (c.opened) continue;
       consider('crate', c.x, c.z, `LOOT <b>${c.label}</b>`, c.id, 3.0);
     }
+    const monumentLoot = this.monuments?.nearestLoot(p);
+    if (monumentLoot) consider('monument-loot', monumentLoot.loot.x, monumentLoot.loot.z, `LOOT <b>${monumentLoot.loot.label}</b>`, monumentLoot.loot.id, 2.8);
     for (const b of this.lootBags) {
       const extra = b.weapon ? ` · ${WEAPONS[b.weapon].name}` : '';
       consider('bag', b.x, b.z, `RECOVER <b>HOSTILE KIT</b>${extra}`, undefined, 2.8);
@@ -1322,10 +1354,10 @@ export class Game {
       consider('activity', m.x, m.z, `BEGIN <b>${activityById(m.activity).name}</b>`, m.activity, m.radius);
     }
     if (this.raidActive && !this.hasFuelCell) {
-      consider('cell', LOCATIONS.console.x, LOCATIONS.console.z, 'EXTRACT <b>FUEL CELL</b>', undefined, 3.4);
+      consider('cell', this.consolePos().x, this.consolePos().z, 'EXTRACT <b>FUEL CELL</b>', undefined, 3.4);
     }
     if (this.hasFuelCell) {
-      consider('relay', LOCATIONS.relay.x, LOCATIONS.relay.z, 'INSTALL <b>FUEL CELL</b>', undefined, 3.8);
+      consider('relay', this.relayPos().x, this.relayPos().z, 'INSTALL <b>FUEL CELL</b>', undefined, 3.8);
     }
     if (this.inventory.canteenSips() < 3) {
       consider('water', LOCATIONS.water.x, LOCATIONS.water.z, 'REFILL <b>CANTEEN</b>', undefined, 3.0);
@@ -1360,6 +1392,9 @@ export class Game {
       this.installFuelCell();
     } else if (hit.kind === 'activity') {
       this.startActivity(hit.id as ActivityId);
+    } else if (hit.kind === 'monument-loot') {
+      const ml = this.monuments.nearestLoot(this.player.pos);
+      if (ml) this.monuments.openLoot(ml.monument, ml.loot);
     } else if (hit.kind === 'water') {
       this.drinkFromSource();
     } else if (hit.kind === 'bench') {
@@ -1493,7 +1528,7 @@ export class Game {
     if (r.out.id === 'hatchet' || r.out.id === 'pickaxe') {
       this.meleeTool = r.out.id;
       this.hotbar.assign(0, { kind: 'melee', id: r.out.id });
-      if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+      if (this.mode === 'melee') this.showMeleeRig(true);
     }
     this.hud.refreshCrafting(this.inventory);
     this.hud.refreshInventory(this.inventory, this.kitView());
@@ -1630,10 +1665,17 @@ export class Game {
   private hitscan(w: Weapon, dir: THREE.Vector3, muzzle?: THREE.Vector3, tracer = false) {
     const origin = this.camera.position.clone();
     const hit = this.raycastShot(origin, dir, 900);
+    const beast = this.survival.wildlife.rayHit(origin, dir, hit ? hit.dist : 900);
+    const falloffAt = (d: number) => 1 - clamp((d - w.def.falloffStart) / Math.max(1, w.def.falloffEnd - w.def.falloffStart), 0, 1) * (1 - w.def.falloffMin);
+    if (beast) {
+      if (tracer && muzzle) this.addTracer(muzzle, origin.clone().addScaledVector(dir, beast.t));
+      this.survival.wildlife.damage(beast.animal, w.def.damage * falloffAt(beast.t), dir, this);
+      return;
+    }
     if (!hit) return;
     if (tracer && muzzle) this.addTracer(muzzle, hit.point);
     if (hit.enemy) {
-      const falloff = 1 - clamp((hit.dist - w.def.falloffStart) / Math.max(1, w.def.falloffEnd - w.def.falloffStart), 0, 1) * (1 - w.def.falloffMin);
+      const falloff = falloffAt(hit.dist);
       const dmg = w.def.damage * falloff * (hit.part === 'head' ? w.def.headMult : 1);
       this.stats.hits++;
       this.stats.longestShot = Math.max(this.stats.longestShot, hit.dist);
@@ -1821,7 +1863,14 @@ export class Game {
           part = h.part;
         }
       }
-      const world = this.raycastWorld(b.pos, dir, bestDist);
+      const beast = this.survival.wildlife.rayHit(b.pos, dir, bestDist);
+      const world = this.raycastWorld(b.pos, dir, beast ? beast.t : bestDist);
+      if (beast && !world) {
+        this.survival.wildlife.damage(beast.animal, b.weapon.def.damage, dir, this);
+        this.effects.releaseTracer(b.tracer);
+        this.bullets.splice(i, 1);
+        continue;
+      }
       if (hitEnemy) {
         const point = _pt.copy(b.pos).addScaledVector(dir, bestDist);
         const dmg = b.weapon.def.damage * (part === 'head' ? b.weapon.def.headMult : 1);
@@ -1870,7 +1919,7 @@ export class Game {
     this.player.shake = Math.max(this.player.shake, 0.06);
     if (node) {
       const before = node.dead;
-      const yields = this.resources.harvest(node, this.meleeTool, dir);
+      const yields = this.resources.harvest(node, this.meleeTool === 'bare' ? 'none' : this.meleeTool, dir);
       const point = new THREE.Vector3(node.x, node.y + 1.1, node.z);
       this.effects.debris(point, dir, 5);
       this.audio.impact(node.type === 'tree' || node.type === 'hemp' || node.type === 'berry' ? 'wood' : 'stone', 1, 0);
@@ -1896,8 +1945,12 @@ export class Game {
       best = e;
       bestDist = dist;
     }
-    if (best) {
-      const dmg = this.meleeTool === 'hatchet' ? 58 : this.meleeTool === 'pickaxe' ? 42 : 30;
+    const dmg = this.meleeTool === 'hatchet' ? 58 : this.meleeTool === 'pickaxe' ? 42 : this.meleeTool === 'bare' ? 16 : 30;
+    const beast = best ? null : this.survival.wildlife.rayHit(origin, dir, 3.0);
+    if (beast) {
+      this.survival.wildlife.damage(beast.animal, dmg, dir, this);
+      this.audio.impact('wood', 1, 0);
+    } else if (best) {
       const point = origin.clone().addScaledVector(dir, 1.7);
       this.effects.bloodBurst(point, dir);
       this.damageEnemy(best, dmg, false, point, dir, bestDist, this.meleeTool.toUpperCase());
@@ -2026,14 +2079,14 @@ export class Game {
     const defs: {
       id: string; x: number; z: number; label: string; items: { id: ItemId; count: number }[]; weapon?: WeaponId;
     }[] = [
-      { id: 'fob', x: 30, z: 32, label: 'RESUPPLY CRATE', items: [{ id: 'ammo9', count: 36 }, { id: 'bandage', count: 2 }, { id: 'ration', count: 1 }] },
-      { id: 'cp', x: 82, z: -10, label: 'CHECKPOINT CACHE', items: [{ id: 'ammo12g', count: 16 }, { id: 'ammo9', count: 24 }, { id: 'medkit', count: 1 }, { id: 'scrap', count: 6 }], weapon: 'shotgun' },
-      { id: 'outA', x: 12, z: -44, label: 'SUPPLY CRATE', items: [{ id: 'ammo556', count: 45 }, { id: 'ration', count: 2 }, { id: 'cloth', count: 12 }], weapon: 'rifle' },
-      { id: 'outB', x: 19, z: -74, label: 'WEAPONS LOCKER', items: [{ id: 'ammo9', count: 60 }, { id: 'ammo12g', count: 24 }, { id: 'scrap', count: 15 }], weapon: 'smg' },
-      { id: 'outC', x: -21, z: -74, label: 'MEDICAL CACHE', items: [{ id: 'medkit', count: 2 }, { id: 'bandage', count: 2 }, { id: 'cloth', count: 10 }], weapon: 'dmr' },
-      { id: 'outD', x: -16, z: -72, label: 'COMMAND CRATE', items: [{ id: 'ammo308', count: 10 }, { id: 'medkit', count: 1 }], weapon: 'sniper' },
-      { id: 'ridge', x: -132, z: -248, label: 'RELAY CACHE', items: [{ id: 'ammo308', count: 10 }, { id: 'ammo556', count: 45 }, { id: 'medkit', count: 1 }, { id: 'bandage', count: 2 }] },
-      { id: 'village', x: 160, z: -48, label: 'VILLAGE STASH', items: [{ id: 'ration', count: 2 }, { id: 'cloth', count: 10 }, { id: 'scrap', count: 5 }], weapon: 'revolver' },
+      { id: 'fob', x: LOCATIONS.spawn.x + 10, z: LOCATIONS.spawn.z - 10, label: 'RESUPPLY CRATE', items: [{ id: 'ammo9', count: 36 }, { id: 'bandage', count: 2 }, { id: 'ration', count: 1 }] },
+      { id: 'cp', x: LOCATIONS.checkpoint.x + 14, z: LOCATIONS.checkpoint.z + 8, label: 'CHECKPOINT CACHE', items: [{ id: 'ammo12g', count: 16 }, { id: 'ammo9', count: 24 }, { id: 'medkit', count: 1 }, { id: 'scrap', count: 6 }], weapon: 'shotgun' },
+      { id: 'outA', x: LOCATIONS.compound.x + 12, z: LOCATIONS.compound.z + 16, label: 'SUPPLY CRATE', items: [{ id: 'ammo556', count: 45 }, { id: 'ration', count: 2 }, { id: 'cloth', count: 12 }], weapon: 'rifle' },
+      { id: 'outB', x: LOCATIONS.compound.x + 19, z: LOCATIONS.compound.z - 14, label: 'WEAPONS LOCKER', items: [{ id: 'ammo9', count: 60 }, { id: 'ammo12g', count: 24 }, { id: 'scrap', count: 15 }], weapon: 'smg' },
+      { id: 'outC', x: LOCATIONS.compound.x - 21, z: LOCATIONS.compound.z - 14, label: 'MEDICAL CACHE', items: [{ id: 'medkit', count: 2 }, { id: 'bandage', count: 2 }, { id: 'cloth', count: 10 }], weapon: 'dmr' },
+      { id: 'outD', x: LOCATIONS.compound.x - 16, z: LOCATIONS.compound.z - 12, label: 'COMMAND CRATE', items: [{ id: 'ammo308', count: 10 }, { id: 'medkit', count: 1 }], weapon: 'sniper' },
+      { id: 'ridge', x: LOCATIONS.ridge.x - 4, z: LOCATIONS.ridge.z + 2, label: 'RELAY CACHE', items: [{ id: 'ammo308', count: 10 }, { id: 'ammo556', count: 45 }, { id: 'medkit', count: 1 }, { id: 'bandage', count: 2 }] },
+      { id: 'village', x: LOCATIONS.village.x + 10, z: LOCATIONS.village.z - 8, label: 'VILLAGE STASH', items: [{ id: 'ration', count: 2 }, { id: 'cloth', count: 10 }, { id: 'scrap', count: 5 }], weapon: 'revolver' },
     ];
     for (const d of defs) {
       const y = this.hf.height(d.x, d.z);
@@ -2220,57 +2273,125 @@ export class Game {
     for (const e of this.enemies) if (!e.dead) e.setThreat(t);
   }
 
+  /** Mission anchors follow the monuments; LOCATIONS is only the fallback. */
+  private monumentAnchor(kind: string, fallback: { x: number; z: number }) {
+    const a = this.monuments?.anchor(kind);
+    return a ? { x: a.x, z: a.z } : fallback;
+  }
+
+  private relayPos() {
+    return this.monumentAnchor('ridge-relay', LOCATIONS.relay);
+  }
+
+  private consolePos() {
+    return this.monumentAnchor('outpost-kilo', LOCATIONS.console);
+  }
+
+  /** Re-home the relay mast and the fuel cell onto their monuments. */
+  private refreshMissionMeshes() {
+    this.fuelCellMeshes = [
+      this.scene.getObjectByName('fuelcell'),
+      this.scene.getObjectByName('fuelcellGlow'),
+    ].filter(Boolean) as THREE.Object3D[];
+    const relay = this.relayPos();
+    this.relayMesh?.position.set(relay.x, this.hf.height(relay.x, relay.z), relay.z);
+  }
+
+  /**
+   * Build the monument layer for this run: sites claimed from the world,
+   * low-poly footprints, distance-streamed garrisons. The mission board keeps
+   * only the monuments that host an activity; the rest are discovered by
+   * walking the world.
+   */
+  private setupMonuments() {
+    this.monuments?.dispose();
+    this.monuments = new MonumentManager<Enemy>(this.world, this.scene, this.collision, {
+      spawnEnemy: (x, z, type) => this.spawnEnemyAt(x, z, type, undefined, true),
+      despawnEnemy: (e) => {
+        if (!e.removed) e.dispose(this.scene);
+        // Compact in place: the frame loop keeps a reference to this array.
+        const at = this.enemies.indexOf(e);
+        if (at >= 0) this.enemies.splice(at, 1);
+      },
+      isEnemyDead: (e) => e.dead,
+      shouldHold: (m) =>
+        (!!m.def.activity && this.activities[m.def.activity] === 'active') ||
+        (m.flags.length > 0 && this.conquestActive),
+      onEvent: (ev) => this.onMonumentEvent(ev),
+      onLoot: (m, loot) => this.onMonumentLoot(m, loot),
+      ground: this.hf,
+      spawn: this.world.spawn(),
+      save: this.monumentSave,
+    });
+    const all = this.monuments.layout();
+    setWorldMonuments(all);
+    // The mission board keeps exactly the five legacy places; the rest of the
+    // world's monuments are discovered on foot and listed in WORLD_MONUMENTS.
+    setMonumentLayout(all.filter((m) => (MISSION_MONUMENTS as string[]).includes(m.kind)));
+    this.refreshMissionMeshes();
+    this.monumentSave = null;
+  }
+
+  private onMonumentEvent(ev: MonumentEvent) {
+    if (ev.type === 'cleared') {
+      this.score += 120;
+      this.hud.toast(`${ev.monument.def.name} CLEARED +120`, 'good');
+    } else if (ev.type === 'enter' && !ev.monument.def.activity && !ev.monument.cleared) {
+      this.hud.toast(ev.monument.def.name, '');
+    }
+  }
+
+  private onMonumentLoot(m: MonumentInstance, loot: MonumentLoot) {
+    const grants: Record<string, { id: ItemId; count: number }[]> = {
+      crate: [{ id: 'ammo9', count: 24 }, { id: 'bandage', count: 1 }, { id: 'scrap', count: 4 }],
+      toolbox: [{ id: 'scrap', count: 8 }, { id: 'wood', count: 20 }, { id: 'ammo9', count: 12 }],
+      military: [{ id: 'ammo556', count: 30 }, { id: 'medkit', count: 1 }, { id: 'scrap', count: 10 }],
+      medical: [{ id: 'bandage', count: 2 }, { id: 'medkit', count: 1 }, { id: 'cloth', count: 6 }],
+      food: [{ id: 'ration', count: 1 }, { id: 'berry', count: 2 }],
+      fuel: [{ id: 'scrap', count: 6 }, { id: 'cloth', count: 4 }],
+    };
+    for (const g of grants[loot.kind] ?? grants.crate) {
+      const left = this.inventory.add(g.id, g.count);
+      if (left === 0) this.hud.pickup(`+${g.count} ${ITEMS[g.id].short.toUpperCase()}`, 'good');
+    }
+    this.hud.toast(`${loot.label} OPENED`, 'good');
+    this.audio.uiClick();
+    this.syncHudNow();
+    this.save();
+  }
+
   private spawnGarrison(loaded = false) {
-    const cx = LOCATIONS.compound.x, cz = LOCATIONS.compound.z;
-    const hTower = this.hf.height(cx - 29, cz - 22) + 5.58;
-    const hTower2 = this.hf.height(cx + 29, cz - 22) + 5.58;
-    const hRoof = this.hf.height(cx - 12, cz - 14) + 6.67;
-    // Checkpoint.
-    this.spawnEnemyAt(64, 0, 'grunt');
-    this.spawnEnemyAt(80, -14, 'grunt');
-    this.spawnEnemyAt(60, -22, 'grunt', undefined, false);
-    // Compound towers and rooftops.
-    this.spawnEnemyAt(cx - 29, cz - 22, 'marksman', hTower, false, 0.6);
-    this.spawnEnemyAt(cx + 29, cz - 22, 'marksman', hTower2, false, -0.6);
-    this.spawnEnemyAt(cx - 12, cz - 14, 'marksman', hRoof, false, 0.1);
-    // Ground garrison (hibernating until the raid begins).
-    const compoundGuards = [
-      this.spawnEnemyAt(cx + 9, cz + 7, 'grunt'),
-      this.spawnEnemyAt(cx - 17, cz + 3, 'grunt'),
-      this.spawnEnemyAt(cx + 15, cz - 8, 'grunt'),
-      this.spawnEnemyAt(cx + 2, cz - 18, 'heavy'),
-      this.spawnEnemyAt(cx - 20, cz - 12, 'grunt', undefined, false),
-      this.spawnEnemyAt(cx + 22, cz + 14, 'grunt'),
-      this.spawnEnemyAt(cx - 24, cz + 18, 'heavy'),
-      this.spawnEnemyAt(cx + 4, cz - 28, 'marksman'),
-    ];
-    for (const e of compoundGuards) e.dormant = true;
-    // Roaming patrols. Spawn them before the dormancy pass so the campaign
-    // opening is not a live firefight around the FOB.
-    this.spawnEnemyAt(44, 12, 'grunt');
-    this.spawnEnemyAt(48, 5, 'grunt');
-    this.spawnEnemyAt(52, -8, 'grunt');
-    this.spawnEnemyAt(-14, -72, 'grunt');
-    this.spawnEnemyAt(-19, -67, 'grunt');
-    this.spawnEnemyAt(-30, -80, 'grunt');
-    this.spawnEnemyAt(124, -44, 'grunt');
-    this.spawnEnemyAt(-108, -210, 'grunt', undefined, false);
+    // Monument garrisons are the monuments manager's job now: they stream in
+    // by distance instead of existing all at once. Only roaming patrols are
+    // spawned here, and they keep the valley from feeling empty on the road.
+    const fob = LOCATIONS.spawn;
+    this.spawnEnemyAt(fob.x + 24, fob.z - 18, 'grunt');
+    this.spawnEnemyAt(fob.x + 28, fob.z - 25, 'grunt');
+    this.spawnEnemyAt(fob.x + 32, fob.z - 38, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.compound.x - 14, LOCATIONS.compound.z - 12, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.compound.x - 19, LOCATIONS.compound.z - 7, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.compound.x - 30, LOCATIONS.compound.z - 20, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.village.x + 10, LOCATIONS.village.z + 6, 'grunt');
+    this.spawnEnemyAt(LOCATIONS.ridge.x - 8, LOCATIONS.ridge.z - 10, 'grunt', undefined, false);
     // Every Conquest flag keeps a garrison so no point falls unopposed. A
     // flag that already has two hostiles in its ring is left as it is.
-    for (const def of NIGHT_RAID_FLAGS) {
+    for (const def of conquestFlags()) {
       const inside = this.enemies.filter((e) => Math.hypot(e.pos.x - def.x, e.pos.z - def.z) <= def.radius).length;
       for (let i = inside; i < 2; i++) {
         const a = (i / 2) * Math.PI * 2 + 0.7;
         this.spawnEnemyAt(def.x + Math.cos(a) * def.radius * 0.45, def.z + Math.sin(a) * def.radius * 0.45, 'grunt');
       }
     }
-    // The valley sleeps at insertion. Shooting, walking into them or starting
-    // an activity wakes them; nothing is a live firefight at the FOB.
     for (const e of this.enemies) e.dormant = true;
     if (loaded && this.cellInstalled) {
-      // Outpost already raided: thin the garrison.
-      for (const e of this.enemies) if (Math.hypot(e.pos.x - cx, e.pos.z - cz) < 45) e.dispose(this.scene);
-      this.enemies = this.enemies.filter((e) => Math.hypot(e.pos.x - cx, e.pos.z - cz) >= 45);
+      // Outpost already raided: the monument manager restores it as cleared.
+      const cx = LOCATIONS.compound.x, cz = LOCATIONS.compound.z;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (Math.hypot(e.pos.x - cx, e.pos.z - cz) >= 45) continue;
+        e.dispose(this.scene);
+        this.enemies.splice(i, 1);
+      }
     }
   }
 
@@ -2293,7 +2414,7 @@ export class Game {
   }
 
   private spawnDefenseWave() {
-    const r = LOCATIONS.relay;
+    const r = this.relayPos();
     const wave = this.defenseWave;
     const count = 5;
     for (let i = 0; i < count; i++) {
@@ -2303,9 +2424,9 @@ export class Game {
       let z = r.z + Math.sin(a) * dist;
       // Keep spawns inside the playable valley.
       const len = Math.hypot(x, z);
-      if (len > 440) {
-        x *= 440 / len;
-        z *= 440 / len;
+      if (len > PLAY_RADIUS - 40) {
+        x *= (PLAY_RADIUS - 40) / len;
+        z *= (PLAY_RADIUS - 40) / len;
       }
       const type: EnemyType = wave >= 3 && i === 1 ? 'heavy' : i === 0 && wave > 0 ? 'marksman' : 'grunt';
       const e = this.spawnEnemyAt(x, z, type, undefined, true, 0);
@@ -2348,8 +2469,8 @@ export class Game {
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU + Math.random() * 0.6;
       const r = 30 + Math.random() * 12;
-      const x = clamp(base.x + Math.cos(a) * r, -430, 430);
-      const z = clamp(base.z + Math.sin(a) * r, -430, 430);
+      const x = clamp(base.x + Math.cos(a) * r, -PLAY_RADIUS + 40, PLAY_RADIUS - 40);
+      const z = clamp(base.z + Math.sin(a) * r, -PLAY_RADIUS + 40, PLAY_RADIUS - 40);
       // The armoured heavy only joins once the player has a real primary.
       const type: EnemyType = i === 0 ? 'marksman' : i === 1 && hasPrimary ? 'heavy' : 'grunt';
       const e = this.spawnEnemyAt(x, z, type);
@@ -2367,7 +2488,7 @@ export class Game {
   }
 
   private spawnCounterattack() {
-    const c = LOCATIONS.compound;
+    const c = this.consolePos();
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * TAU;
       const e = this.spawnEnemyAt(
@@ -2386,8 +2507,8 @@ export class Game {
   }
 
   private spawnHunters() {
-    const dx = LOCATIONS.relay.x - this.player.pos.x;
-    const dz = LOCATIONS.relay.z - this.player.pos.z;
+    const dx = this.relayPos().x - this.player.pos.x;
+    const dz = this.relayPos().z - this.player.pos.z;
     const baseAng = Math.atan2(dx, dz);
     for (let i = 0; i < 3; i++) {
       const a = baseAng + (i - 1) * 0.5 + (Math.random() - 0.5) * 0.3;
@@ -2425,12 +2546,12 @@ export class Game {
         this.winReason = 'clear';
         this.capture?.setVisible(true);
         if (this.capture) this.capture.tickets = Math.max(CAPTURE_TICKETS, this.capture.tickets);
-        this.wakeNear(LOCATIONS.checkpoint.x, LOCATIONS.checkpoint.z, 190);
+        this.wakeNear(this.monumentAnchor('checkpoint', LOCATIONS.checkpoint).x, this.monumentAnchor('checkpoint', LOCATIONS.checkpoint).z, 190);
         break;
       case 'raid':
         this.raidActive = true;
         this.raidCounter = false;
-        this.wakeNear(LOCATIONS.compound.x, LOCATIONS.compound.z, 70);
+        this.wakeNear(this.consolePos().x, this.consolePos().z, 70);
         break;
       case 'defense':
         this.startDefense(true, this.defenseTotal);
@@ -2497,7 +2618,7 @@ export class Game {
 
   /** The three Conquest flags live at the checkpoint, the outpost and the village. */
   private setupCapture(saved?: CaptureSave) {
-    this.capture = new CaptureNetwork(this.scene, this.hf, NIGHT_RAID_FLAGS);
+    this.capture = new CaptureNetwork(this.scene, this.hf, conquestFlags());
     this.capture.restore(saved);
     this.capture.setVisible(this.conquestActive);
     if (this.conquestActive) this.assignCaptureObjectives();
@@ -2537,6 +2658,8 @@ export class Game {
           }
         }
       }
+      // A column sent to retake a lost flag cannot be asleep on the job.
+      if (urgent) e.dormant = false;
       e.setObjective(target.def.x, target.def.z, target.def.radius, urgent);
     }
   }
@@ -2672,13 +2795,13 @@ export class Game {
             { label: 'HUNTER TEAMS', done: this.huntGroups >= 2, progress: `${this.huntGroups}/2` },
           ];
           progress = 0.6;
-          target = LOCATIONS.relay;
+          target = this.relayPos();
         } else {
           name = 'RAID OUTPOST KILO';
           desc = 'The fuel cell is in the command post. The garrison will not give it up.';
           tasks = [{ label: 'EXTRACT THE FUEL CELL', done: false }];
           progress = 0.25;
-          target = LOCATIONS.console;
+          target = this.consolePos();
         }
       } else {
         const secs = Math.max(0, Math.ceil(this.defenseT));
@@ -2689,7 +2812,7 @@ export class Game {
           { label: 'WAVE', done: false, progress: `${this.defenseWave}` },
         ];
         progress = Math.min(1, 1 - this.defenseT / this.defenseTotal);
-        target = LOCATIONS.relay;
+        target = this.relayPos();
       }
     }
     const distance = target ? Math.hypot(target.x - this.player.pos.x, target.z - this.player.pos.z) : null;
@@ -2753,7 +2876,7 @@ export class Game {
     this.hud.banner('FIELD RECOVERY', 'BACK ON YOUR FEET', 'YOUR GEAR IS INTACT', 2.4);
     this.audio.setLowHealth(false);
     this.viewmodel.setVisible(true);
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
     this.player.updateCamera(0.016);
   }
@@ -2800,7 +2923,6 @@ export class Game {
   private syncHudNow() {
     if (!this.player) return;
     const w = this.arsenal.current;
-    this.hud.setLoadoutInfo(w.def.id, w.def.id, { [w.def.id]: w.mag });
     const slots: HotSlot[] = [];
     for (let i = 0; i < Hotbar.SIZE; i++) {
       const entry = this.hotbar.get(i);
@@ -2947,6 +3069,10 @@ export class Game {
     if (this.state === 'menu' || this.state === 'loading') {
       this.menuTime += dt;
       this.updateMenuCamera(dt);
+      if (this.player) {
+        this.terrain?.update(this.player.pos);
+        this.world.update?.(this.player.pos.x, this.player.pos.z);
+      }
       this.level?.update(dt);
       this.building?.updateAnim(dt);
       this.sky?.update(dt, this.camera.position);
@@ -3071,8 +3197,8 @@ export class Game {
       }
       this.player.fov = targetFov;
 
-      // Movement (blocked while building).
-      this.player.update(dt, this.input, !this.buildMode && !this.paused, this.downed ? 0.32 : 1);
+      // Movement: building no longer freezes you in place; the ghost follows.
+      this.player.update(dt, this.input, !this.paused, this.downed ? 0.32 : 1);
       this.camera.updateMatrixWorld();
 
       // Weapons (a downed player cannot use any).
@@ -3095,7 +3221,7 @@ export class Game {
         this.building.update(this.player);
         if (this.input.mousePressed[0]) this.placeBuilding();
       } else if (this.mode === 'melee') {
-        this.viewmodel.setMelee(this.meleeTool, true);
+        this.showMeleeRig(true);
         this.viewmodel.updateMelee(dt, this.player, this.camera);
         this.viewmodel.setMeleeSwing(this.meleeSwinging ? this.meleeT : 0);
       } else {
@@ -3109,11 +3235,15 @@ export class Game {
     }
 
     // World sim.
+    this.terrain.update(this.player.pos);
+    this.world.update?.(this.player.pos.x, this.player.pos.z);
+    this.monuments.update(dt, this.player.pos);
     this.updateEnemies(dt);
     this.updateSquad(dt);
     this.updateBullets(dt);
     this.updateEnemyTracers(dt);
-    this.resources.update(dt);
+    this.resources.update(dt, this.player.pos); // survival-hook: follow the player for streaming
+    this.survival.update(dt, this); // survival-hook: wildlife, drops, campfire comfort
     this.level.update(dt);
     this.building.updateAnim(dt);
     this.sky.update(dt, this.player.pos);
@@ -3299,7 +3429,7 @@ export class Game {
     this.hud.banner('REVIVED', mate ? `${mate.name} GOT YOU UP` : 'SELF PATCH-UP', 'BACK IN THE FIGHT', 2.6);
     this.audio.setLowHealth(false);
     this.viewmodel.setVisible(true);
-    if (this.mode === 'melee') this.viewmodel.setMelee(this.meleeTool, true);
+    if (this.mode === 'melee') this.showMeleeRig(true);
     else this.viewmodel.activate(this.arsenal.current.def.id);
   }
 
@@ -3687,9 +3817,9 @@ function iconForItem(id: ItemId | null) {
   return iconSvg(id ?? 'bandage');
 }
 
-/** The rock borrows the stone glyph; hatchet and pickaxe have their own. */
+/** Bare hands, rock, hatchet and pickaxe each have their own glyph. */
 function meleeIcon(id: MeleeId) {
-  return iconSvg(id === 'rock' ? 'stone' : id);
+  return MELEE_ICONS[id] ?? iconSvg('bandage');
 }
 
 /** Free the GPU resources of a removed scene object (geometry + materials). */

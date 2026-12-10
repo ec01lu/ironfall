@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Ironfall</title>
     <link rel="stylesheet" href="fonts/fonts.css" />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%230d0f0c'/><path d='M6 24 16 6l10 18h-4l-6-11-6 11z' fill='%23e0a24a'/></svg>" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%230d1518'/><path d='M6 24 16 6l10 18h-4l-6-11-6 11z' fill='%23ff7a3d'/></svg>" />
   </head>
   <body>
     <div id="stage"></div>
@@ -155,15 +155,15 @@
                 <feDropShadow dx="0" dy="0" stdDeviation="2.4" flood-color="rgba(255,255,255,0.55)" />
               </filter>
             </defs>
-            <g filter="url(#ret-glow)" stroke="#0a0a09" stroke-width="3" fill="none">
+            <g filter="url(#ret-glow)" stroke="var(--ink)" stroke-width="3" fill="none">
               <line x1="180" y1="500" x2="810" y2="500" />
               <line x1="500" y1="180" x2="500" y2="810" />
               <line x1="470" y1="500" x2="500" y2="500" stroke-width="7" />
               <line x1="500" y1="500" x2="530" y2="500" stroke-width="7" />
               <line x1="500" y1="470" x2="500" y2="500" stroke-width="7" />
-              <circle cx="500" cy="500" r="1.8" fill="#0a0a09" stroke="none" />
+              <circle cx="500" cy="500" r="1.8" fill="var(--ink)" stroke="none" />
             </g>
-            <g fill="#0a0a09">
+            <g fill="var(--ink)">
               <circle cx="500" cy="572" r="4" /><circle cx="500" cy="648" r="4" /><circle cx="500" cy="724" r="4" />
               <circle cx="428" cy="500" r="4" /><circle cx="356" cy="500" r="4" />
               <circle cx="572" cy="500" r="4" /><circle cx="644" cy="500" r="4" />
@@ -171,7 +171,7 @@
               <circle cx="456" cy="572" r="3" /><circle cx="544" cy="572" r="3" />
               <circle cx="412" cy="648" r="3" /><circle cx="588" cy="648" r="3" />
             </g>
-            <g stroke="#1a1a18" stroke-width="2" opacity="0.85">
+            <g stroke="var(--ink-3)" stroke-width="2" opacity="0.85">
               <line x1="330" y1="490" x2="330" y2="510" /><line x1="670" y1="490" x2="670" y2="510" />
               <line x1="490" y1="330" x2="510" y2="330" /><line x1="490" y1="670" x2="510" y2="670" />
             </g>
@@ -218,14 +218,14 @@
                   </filter>
                 </defs>
                 <g filter="url(#acog-glow)">
-                  <path d="M100 60 L132 97 L100 88 L68 97 Z" fill="#ff2f1c" />
-                  <line x1="100" y1="105" x2="100" y2="188" stroke="#ff2f1c" stroke-width="2.5" />
-                  <line x1="72" y1="120" x2="128" y2="120" stroke="#ff2f1c" stroke-width="2" />
-                  <line x1="78" y1="138" x2="122" y2="138" stroke="#ff2f1c" stroke-width="2" />
-                  <line x1="84" y1="156" x2="116" y2="156" stroke="#ff2f1c" stroke-width="2" />
-                  <line x1="90" y1="174" x2="110" y2="174" stroke="#ff2f1c" stroke-width="2" />
+                  <path d="M100 60 L132 97 L100 88 L68 97 Z" fill="var(--danger)" />
+                  <line x1="100" y1="105" x2="100" y2="188" stroke="var(--danger)" stroke-width="2.5" />
+                  <line x1="72" y1="120" x2="128" y2="120" stroke="var(--danger)" stroke-width="2" />
+                  <line x1="78" y1="138" x2="122" y2="138" stroke="var(--danger)" stroke-width="2" />
+                  <line x1="84" y1="156" x2="116" y2="156" stroke="var(--danger)" stroke-width="2" />
+                  <line x1="90" y1="174" x2="110" y2="174" stroke="var(--danger)" stroke-width="2" />
                 </g>
-                <g class="acog-bdc" fill="#ff4d35" font-size="10" font-weight="600">
+                <g class="acog-bdc" fill="var(--danger)" font-size="10" font-weight="600">
                   <text x="135" y="123">4</text>
                   <text x="129" y="141">5</text>
                   <text x="123" y="159">6</text>
@@ -316,10 +316,10 @@
         <div class="kicker"><span></span>OPEN WORLD DIVISION</div>
         <h1 class="title">IRON <span>FALL</span></h1>
         <div class="subtitle">KILO VALLEY <em>/</em> SECTOR 09</div>
-        <p class="brief">One valley, five monuments, no extraction. You drop with a revolver, a rock and a handful of rounds.<br/>Scavenge the world, take what the garrisons carry, and build your kit one fight at a time.</p>
+        <p class="brief">One open world, monuments instead of missions, no extraction. You drop with a revolver, bare hands and a handful of rounds.<br/>Scavenge the world, take what the garrisons carry, and build your kit one fight at a time.</p>
         <div class="menu-buttons">
           <button id="btn-continue" class="btn primary hidden"><span class="btn-index">01</span><span>CONTINUE</span><span class="btn-arrow">→</span></button>
-          <button id="btn-deploy" class="btn primary"><span class="btn-index">01</span><span>NEW DEPLOYMENT</span><span class="btn-arrow">→</span></button>
+          <button id="btn-new" class="btn primary"><span class="btn-index">01</span><span>ENTER THE WORLD</span><span class="btn-arrow">→</span></button>
           <button id="btn-settings" class="btn"><span class="btn-index">02</span><span>SETTINGS</span><span class="btn-arrow">→</span></button>
           <button id="btn-controls" class="btn"><span class="btn-index">03</span><span>CONTROLS</span><span class="btn-arrow">→</span></button>
         </div>
@@ -336,53 +336,13 @@
         </div>
         <div class="side-block">
           <div class="side-k">WEAPON SYSTEM</div>
-          <div class="side-weapon">SCAVENGED <span>/ NO LOADOUT</span><br/><em>START: .44 MAGNUM · ROCK · 18 ROUNDS</em></div>
+          <div class="side-weapon">SCAVENGED <span>/ NO LOADOUT</span><br/><em>START: .44 MAGNUM · BARE HANDS · 18 ROUNDS</em></div>
         </div>
         <div class="side-warning"><span class="live-dot red"></span>HOSTILE ACTIVITY CONFIRMED</div>
       </div>
       <div class="menu-footer">
         <span>HEADPHONES RECOMMENDED</span>
         <span class="footer-right">WASD MOVE · LMB FIRE · RMB AIM · SHIFT SPRINT</span>
-      </div>
-    </div>
-
-    <!-- Deployment / loadout -->
-    <div id="deploy" class="screen hidden deploy-screen">
-      <div class="deploy-shade"></div>
-      <div class="deploy-frame">
-        <div class="deploy-head">
-          <div>
-            <div class="kicker"><span></span>DEPLOYMENT</div>
-            <h2>KILO VALLEY INSERTION</h2>
-          </div>
-          <div class="deploy-head-right">
-            <span class="deploy-live"><i></i> FIELD KIT READY</span>
-            <button id="deploy-close" class="close">✕</button>
-          </div>
-        </div>
-        <div class="deploy-body">
-          <div class="deploy-ops-wrap">
-            <div class="panel-sub">MONUMENTS OF KILO VALLEY</div>
-            <div id="deploy-ops" class="deploy-ops"></div>
-          </div>
-          <div class="deploy-kit">
-            <div class="panel-sub">STARTER KIT</div>
-            <div class="deploy-kit-cols">
-              <div>
-                <div class="kit-label">SIDEARM</div>
-                <div id="deploy-primary" class="weapon-list"></div>
-              </div>
-              <div>
-                <div class="kit-label">MELEE TOOL</div>
-                <div id="deploy-secondary" class="weapon-list"></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="deploy-foot">
-          <div id="deploy-summary" class="deploy-summary"></div>
-          <button id="btn-start" class="btn primary deploy-start"><span class="btn-index">→</span><span>DEPLOY</span><span class="btn-arrow">→</span></button>
-        </div>
       </div>
     </div>
 

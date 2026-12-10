@@ -20,7 +20,9 @@ const browser = await chromium.launch({
   headless: true,
   args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'],
 });
-const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+// Small viewport: software GL is fill-rate bound and the checks are about
+// simulation state, not pixels.
+const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('console', (m) => {
   if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 200));
@@ -63,7 +65,7 @@ const waitOver = async (pred, timeout = 20000) => {
 };
 
 // ---- B. bug 1: suppression resets/suspends outside live play ---------------
-await page.evaluate(() => window.game.debug.start());
+await page.evaluate(() => { window.game.debug.start(); window.game.debug.fast(); });
 await page.waitForFunction(() => window.game.state === 'playing', null, { timeout: 60000 }).catch(() => {});
 await page.evaluate(() => window.game.debug.clearEnemies());
 await frame(400);
@@ -71,8 +73,8 @@ await frame(400);
 // 1. live on foot: suppression visible and decaying
 await page.evaluate(() => window.game.player.suppress(0.9));
 const live1 = await waitOver((o) => o.opacity > 0.3 && o.value > 0.5, 5000);
-await frame(400);
-const live2 = await overlay();
+// Poll for the decay: one software-rendered frame can take seconds.
+const live2 = await waitOver((o) => o.value < live1.value, 20000);
 assert('live play shows suppression', live1.opacity > 0.3 && live1.value > 0.5, { live1, live2 });
 assert('live play decays suppression', live2.value < live1.value, { from: live1.value, to: live2.value });
 
@@ -183,10 +185,12 @@ const cover = await page.evaluate(async () => {
 
   const fireOnce = async () => {
     const before = g.stats.shots;
-    for (let i = 0; i < 8; i++) {
+    // A software-rendered frame can take seconds: keep trying long enough
+    // for the game loop to process the trigger.
+    for (let i = 0; i < 40; i++) {
       g.debug.fire(true);
       g.debug.fire(false);
-      await sleep(160);
+      await sleep(400);
       if (g.stats.shots > before) return true;
     }
     return false;

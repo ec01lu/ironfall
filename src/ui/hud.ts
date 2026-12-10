@@ -1,4 +1,5 @@
 import { AMMO_FOR, ITEMS, ItemId } from '../items/items';
+import { PALETTE, withAlpha } from '../style/palette';
 import { Inventory, Slot } from '../items/inventory';
 import { HotbarEntry, MeleeId } from '../items/hotbar';
 import { iconSvg, WEAPON_ICON } from '../items/icons';
@@ -64,7 +65,6 @@ export interface ContactView {
 export const CONTACT_RANGE = 60;
 
 export interface HudCallbacks {
-  onDeploy: () => void;
   onStart: () => void;
   onContinue: () => void;
   onResume: () => void;
@@ -102,8 +102,6 @@ export class HUD {
   private craftOpen = false;
   craftCat: CraftCategory = 'tools';
   buildDockTimer = 0;
-  deployOpen = false;
-  loadoutInfo: { primary: WeaponId; secondary: WeaponId; mags: Partial<Record<WeaponId, number>> } = { primary: 'rifle', secondary: 'pistol', mags: {} };
   private lastInventory: Inventory | null = null;
   private lastBenchNear = false;
   private kit: KitView | null = null;
@@ -131,7 +129,6 @@ export class HUD {
     }
     this.bindSettings();
     this.bindMenu();
-    this.bindDeploy();
     this.bindPanels();
   }
 
@@ -245,7 +242,7 @@ export class HUD {
     const rMax = size / 2 - 6;
     ctx.clearRect(0, 0, size, size);
     // Rings and the crosshair.
-    ctx.strokeStyle = 'rgba(190, 210, 180, 0.10)';
+    ctx.strokeStyle = withAlpha(PALETTE.signal, 0.1);
     ctx.lineWidth = 1;
     for (const f of [0.35, 0.7, 1]) {
       ctx.beginPath();
@@ -257,14 +254,14 @@ export class HUD {
     ctx.moveTo(cx, cy - rMax); ctx.lineTo(cx, cy + rMax);
     ctx.stroke();
     // View cone, pointing up: the disc turns with the player.
-    ctx.fillStyle = 'rgba(235, 228, 210, 0.06)';
+    ctx.fillStyle = withAlpha(PALETTE.text, 0.06);
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, rMax, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
     ctx.closePath();
     ctx.fill();
     // Player.
-    ctx.fillStyle = '#f4efe2';
+    ctx.fillStyle = PALETTE.text;
     ctx.beginPath();
     ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
     ctx.fill();
@@ -273,11 +270,11 @@ export class HUD {
       const r = clamp01(c.dist / range) * (rMax - 3);
       const x = cx - Math.sin(c.rel) * r;
       const y = cy - Math.cos(c.rel) * r;
-      ctx.fillStyle = c.elite ? 'rgba(255,138,58,0.22)' : 'rgba(255,74,58,0.20)';
+      ctx.fillStyle = withAlpha(c.elite ? PALETTE.accent : PALETTE.danger, c.elite ? 0.22 : 0.2);
       ctx.beginPath();
       ctx.arc(x, y, 6, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = c.elite ? '#ff8a3a' : '#ff4a3a';
+      ctx.fillStyle = c.elite ? PALETTE.accent : PALETTE.danger;
       ctx.beginPath();
       ctx.arc(x, y, c.elite ? 3 : 2.4, 0, Math.PI * 2);
       ctx.fill();
@@ -333,9 +330,7 @@ export class HUD {
     document.getElementById('kills')!.textContent = String(kills);
   }
 
-  setLoadoutInfo(primary: WeaponId, secondary: WeaponId, mags: Partial<Record<WeaponId, number>>) {
-    this.loadoutInfo = { primary, secondary, mags };
-  }
+
 
   setWeapon(w: Weapon | null, meleeName: string | null, ammoReserve: number) {
     const key = w && !meleeName ? `${w.def.id}:${w.mag}:${ammoReserve}:${w.reloading}:${Math.round(w.reloadT * 20)}:${w.zero}:${w.zoom.toFixed(1)}` : `melee:${meleeName}`;
@@ -889,7 +884,7 @@ export class HUD {
   }
 
   private bindMenu() {
-    document.getElementById('btn-deploy')!.addEventListener('click', () => this.cb.onDeploy());
+    document.getElementById('btn-new')!.addEventListener('click', () => this.cb.onStart());
     document.getElementById('btn-continue')!.addEventListener('click', () => this.cb.onContinue());
     document.getElementById('btn-settings')!.addEventListener('click', () => document.getElementById('settings')!.classList.remove('hidden'));
     document.getElementById('btn-controls')!.addEventListener('click', () => document.getElementById('controls')!.classList.remove('hidden'));
@@ -899,64 +894,6 @@ export class HUD {
     document.getElementById('btn-redeploy')!.addEventListener('click', () => this.cb.onRedeploy());
     document.getElementById('btn-menu')!.addEventListener('click', () => this.cb.onMenu());
     document.getElementById('click-prompt')!.addEventListener('click', () => this.cb.onResume());
-  }
-
-  private bindDeploy() {
-    document.getElementById('deploy-close')!.addEventListener('click', () => this.closeDeploy());
-    document.getElementById('btn-start')!.addEventListener('click', () => {
-      this.closeDeploy();
-      this.cb.onStart();
-    });
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' && this.deployOpen) this.closeDeploy();
-    });
-  }
-
-  openDeploy() {
-    this.deployOpen = true;
-    this.showMenu(false);
-    const el = document.getElementById('deploy')!;
-    el.classList.remove('hidden');
-    // Keep the current loadout if it came from the last operation.
-    this.renderDeploy();
-  }
-
-  closeDeploy() {
-    this.deployOpen = false;
-    document.getElementById('deploy')!.classList.add('hidden');
-    if (!this.deployOpen) this.showMenu(true);
-  }
-
-  /** A non-selectable kit card: the fixed starter kit, not a choice. */
-  private lockedWeaponCard(icon: WeaponId, name: string, cal: string, role: string) {
-    return `<div class="weapon-card locked">
-      <span class="w-icon">${WEAPON_ICON[icon]}</span>
-      <span class="w-name">${name}</span><span class="w-cal">${cal}</span>
-      <span class="w-role">${role}</span>
-    </div>`;
-  }
-
-  /**
-   * Deployment is a briefing, not a shop: one open world, a fixed starter kit
-   * and the monument board. Everything better is scavenged in the valley.
-   */
-  private renderDeploy() {
-    document.getElementById('deploy-ops')!.innerHTML = MONUMENTS.map((m) => {
-      const act = m.activity ? ACTIVITIES.find((a) => a.id === m.activity) : null;
-      return `<div class="op-card static">
-        <span class="op-tag">${act ? act.name : 'SCAVENGE'}</span><span class="op-mode">${m.short}</span>
-        <span class="op-name">${m.name}</span><span class="op-sector">${Math.round(m.x)}, ${Math.round(m.z)}</span>
-        <span class="op-desc">${m.desc}</span>
-      </div>`;
-    }).join('');
-    document.getElementById('deploy-primary')!.innerHTML =
-      this.lockedWeaponCard('revolver', WEAPONS.revolver.name, WEAPONS.revolver.caliber, 'STARTER SIDEARM');
-    document.getElementById('deploy-secondary')!.innerHTML = `<div class="weapon-card locked">
-      <span class="w-icon">${iconSvg('stone')}</span>
-      <span class="w-name">ROCK</span><span class="w-cal">MELEE</span><span class="w-role">STARTER TOOL</span>
-    </div>`;
-    document.getElementById('deploy-summary')!.innerHTML =
-      `<b>KILO VALLEY</b> // OPEN WORLD<br/>START WITH <b>.44 MAGNUM</b> · <b>ROCK</b> · <b>18 ROUNDS</b><br/>Every weapon and tool comes from the valley or the garrisons. Assign what you find to the quick bar from the inventory panel.<br/><b>M</b> OPENS THE MONUMENT MAP`;
   }
 
   /* ------------------------------------------------------------------ */
