@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createPalette, DayNightCycle, SkyPalette, worldClock } from '../survival/daynight';
+import { PALETTE } from '../style/palette';
 
 export const SUN_DIR = new THREE.Vector3(0.58, 0.42, 0.52).normalize();
 
@@ -130,11 +131,11 @@ export class Sky {
     this.uniforms = {
       uSun: { value: SUN_DIR.clone() },
       uMoon: { value: new THREE.Vector3(0, -1, 0) },
-      uMoonColor: { value: new THREE.Color(0x9db4e0) },
+      uMoonColor: { value: new THREE.Color(PALETTE.moon) },
       uTime: { value: 0 },
-      uZenith: { value: new THREE.Color(0x1a5c9c) },
-      uHorizon: { value: new THREE.Color(0xd98a52) },
-      uSunColor: { value: new THREE.Color(0xffd7a1) },
+      uZenith: { value: new THREE.Color(PALETTE.skyDayZenith) },
+      uHorizon: { value: new THREE.Color(PALETTE.skyDayHorizon) },
+      uSunColor: { value: new THREE.Color(PALETTE.skyDaySun) },
       uNight: { value: 0 },
       uDay: { value: 1 },
     };
@@ -154,9 +155,9 @@ export class Sky {
     this.mesh.name = 'sky';
     scene.add(this.mesh);
 
-    scene.fog = new THREE.FogExp2(0xbfa184, 0.00058);
+    scene.fog = new THREE.FogExp2(PALETTE.fogDay, 0.00058);
 
-    this.sun = new THREE.DirectionalLight(0xffd2a0, 3.2);
+    this.sun = new THREE.DirectionalLight(PALETTE.sunLight, 3.2);
     this.sun.position.copy(SUN_DIR).multiplyScalar(160);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
@@ -173,10 +174,10 @@ export class Sky {
     scene.add(this.sun);
     scene.add(this.sun.target);
 
-    this.hemi = new THREE.HemisphereLight(0xa8c2dc, 0x9d7a52, 0.9);
+    this.hemi = new THREE.HemisphereLight(PALETTE.hemiDaySky, PALETTE.hemiDayGround, 0.9);
     scene.add(this.hemi);
 
-    this.fill = new THREE.DirectionalLight(0x9dbcda, 0.42);
+    this.fill = new THREE.DirectionalLight(PALETTE.fillDay, 0.42);
     this.fill.position.set(-SUN_DIR.x * 100, 60, -SUN_DIR.z * 100);
     scene.add(this.fill);
 
@@ -191,7 +192,7 @@ export class Sky {
     // A dim ground disc so downward reflections are sandy, not black.
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(500, 24),
-      new THREE.MeshBasicMaterial({ color: 0x8a7154, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: PALETTE.hemiDayGround, side: THREE.DoubleSide })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -1;

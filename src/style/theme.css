@@ -1,0 +1,67 @@
+/*
+ * Ironfall theme tokens - the CSS mirror of src/style/palette.ts.
+ *
+ * Every colour in style.css comes from here; no component sheet should carry a
+ * raw colour of its own. The values are kept in sync with palette.ts and
+ * scripts/style-regression.mjs fails when they drift, so edit both together.
+ *
+ * Identity: "verdigris & ember" - oxidised teal and copper ember on a cold,
+ * blue-black ink. Day is warm haze over cold sea; night is a deep indigo.
+ */
+
+:root {
+  /* ink & surfaces */
+  --ink: #060a0c;
+  --ink-2: #0a1013;
+  --ink-3: #0e171a;
+  --panel: rgba(9, 15, 18, 0.86);
+  --panel-solid: #0d1518;
+  --line: rgba(211, 232, 229, 0.14);
+  --line-strong: rgba(211, 232, 229, 0.3);
+
+  /* type */
+  --text: #e9f2ee;
+  --dim: #94a8a2;
+  --dim-2: #657a75;
+
+  /* brand */
+  --accent: #ff7a3d;
+  --accent-2: #ffb27a;
+  --signal: #57e0c4;
+  --warn: #ffc857;
+  --warn-2: #ffe0a3;
+  --danger: #ff4d5e;
+  --danger-deep: #b32636;
+  --green: #8fe06a;
+  --blue: #6aa9ff;
+
+  /* vitals & screen treatment */
+  --health: #a8382c;
+  --health-2: #df6a4f;
+  --stamina: #a58f45;
+  --stamina-2: #dcc274;
+  --hunger: #9a6a35;
+  --hunger-2: #d79b55;
+  --thirst: #4f8090;
+  --thirst-2: #86b7c4;
+  --blood: #7a1008;
+
+  /* rgb triples for alpha tints: rgba(var(--accent-rgb), 0.12) */
+  --ink-rgb: 6, 10, 12;
+  --text-rgb: 233, 242, 238;
+  --accent-rgb: 255, 122, 61;
+  --signal-rgb: 87, 224, 196;
+  --danger-rgb: 255, 77, 94;
+  --warn-rgb: 255, 200, 87;
+  --green-rgb: 143, 224, 106;
+  --blood-rgb: 122, 16, 8;
+  --blood-deep-rgb: 70, 8, 5;
+  --shadow-rgb: 0, 0, 0;
+  --white-rgb: 255, 255, 255;
+
+  /* type stacks - self-hosted woff2, see public/fonts/fonts.css */
+  --font: 'Saira', system-ui, sans-serif;
+  --cond: 'Saira Condensed', 'Saira', sans-serif;
+  --display: 'Saira Stencil One', 'Saira Condensed', sans-serif;
+  --mono: 'Chivo Mono', ui-monospace, monospace;
+}

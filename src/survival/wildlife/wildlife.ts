@@ -57,6 +57,12 @@ const BIOME_SPECIES: Record<string, [SpeciesId, number][]> = {
   sand: [['boar', 0.45], ['deer', 0.35], ['wolf', 0.2]],
   coast: [['deer', 0.42], ['boar', 0.38], ['wolf', 0.2]],
   water: [],
+  // The late biomes keep their own character instead of falling back to scrub.
+  tundra: [['wolf', 0.4], ['bear', 0.3], ['deer', 0.3]],
+  badlands: [['boar', 0.42], ['wolf', 0.34], ['deer', 0.24]],
+  marsh: [['boar', 0.44], ['deer', 0.34], ['wolf', 0.22]],
+  ash: [['wolf', 0.44], ['bear', 0.34], ['boar', 0.22]],
+  autumn: [['deer', 0.46], ['boar', 0.28], ['bear', 0.16], ['wolf', 0.1]],
 };
 
 const _v = new THREE.Vector3();

@@ -789,7 +789,13 @@ export class ResourceField {
     // Gathering follows the biome: a forest gives more wood, a rock field
     // more stone, the coast more berries and hemp.
     const biome = this.world.biomeAt(node.x, node.z).id;
-    const rich = biome === 'forest' ? 1.2 : biome === 'rock' ? 1.15 : biome === 'coast' ? 1.1 : 1;
+    const rich =
+      biome === 'forest' || biome === 'autumn' ? 1.2
+        : biome === 'rock' || biome === 'marsh' ? 1.15
+          : biome === 'coast' || biome === 'ash' ? 1.1
+            : biome === 'badlands' ? 1.05
+              : biome === 'tundra' ? 0.92
+                : 1;
     if (rich !== 1) yields = yields.map((y) => ({ id: y.id, count: Math.max(1, Math.round(y.count * rich)) }));
     node.hp -= damage;
     node.shake = 0.5;

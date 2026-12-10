@@ -11,6 +11,7 @@ import {
   woodTexture,
 } from '../core/textures';
 import { rand, mulberry32 } from '../core/utils';
+import { PALETTE } from '../style/palette';
 import { Heightfield, LOCATIONS } from './heightfield';
 
 type MatKey =
@@ -50,7 +51,7 @@ export class LevelBuilder {
   collision: CollisionWorld;
   mats: Record<MatKey, THREE.Material> = {} as any;
   sandbagBatch: { pos: THREE.Vector3; rot: THREE.Euler; scale: THREE.Vector3 }[] = [];
-  barrelBatch: { pos: THREE.Vector3; rot: number; color: number }[] = [];
+  barrelBatch: { pos: THREE.Vector3; rot: number; color: THREE.ColorRepresentation }[] = [];
   private rng = mulberry32(778899);
   private shadowTex = radialShadowTexture();
   private shadowMats = new Map<number, THREE.MeshBasicMaterial>();
@@ -79,23 +80,23 @@ export class LevelBuilder {
     const burlap = burlapTexture();
 
     const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
-    this.mats.concrete = std({ map: conc, color: 0xd8cdb9, roughness: 0.92 });
-    this.mats.concreteDark = std({ map: concD, color: 0x9c968a, roughness: 0.94 });
-    this.mats.metalTan = std({ map: tan.map, normalMap: tan.normal, color: 0xb3a382, roughness: 0.72, metalness: 0.35 });
-    this.mats.metalRust = std({ map: rust.map, normalMap: rust.normal, color: 0xa98870, roughness: 0.8, metalness: 0.3 });
-    this.mats.metalGreen = std({ map: green.map, normalMap: green.normal, color: 0x8a9a78, roughness: 0.7, metalness: 0.35 });
-    this.mats.metalGrey = std({ color: 0x5c5f5c, roughness: 0.55, metalness: 0.75 });
-    this.mats.wood = std({ map: wood, color: 0x9a7f5c, roughness: 0.95 });
-    this.mats.burlap = std({ map: burlap, color: 0xc2b088, roughness: 1 });
-    this.mats.black = std({ color: 0x17181a, roughness: 0.72, metalness: 0.2 });
-    this.mats.rubber = std({ color: 0x121212, roughness: 0.95 });
-    this.mats.glass = std({ color: 0x1b2a30, roughness: 0.16, metalness: 0.65, envMapIntensity: 1.4 });
-    this.mats.tarp = std({ map: burlap, color: 0x929468, roughness: 1, side: THREE.DoubleSide });
-    this.mats.red = std({ color: 0x96301f, roughness: 0.6, metalness: 0.2 });
-    this.mats.white = std({ color: 0xd6cfc0, roughness: 0.8 });
-    this.mats.light = std({ color: 0xfff0cc, emissive: 0xffcf88, emissiveIntensity: 2.2, roughness: 0.4 });
-    this.mats.brass = std({ color: 0xb4903f, roughness: 0.35, metalness: 1.0 });
-    this.mats.dirt = std({ map: concreteTexture(), color: 0x9a7f5c, roughness: 1 });
+    this.mats.concrete = std({ map: conc, color: PALETTE.concrete, roughness: 0.92 });
+    this.mats.concreteDark = std({ map: concD, color: PALETTE.concreteDark, roughness: 0.94 });
+    this.mats.metalTan = std({ map: tan.map, normalMap: tan.normal, color: PALETTE.metalTan, roughness: 0.72, metalness: 0.35 });
+    this.mats.metalRust = std({ map: rust.map, normalMap: rust.normal, color: PALETTE.rust, roughness: 0.8, metalness: 0.3 });
+    this.mats.metalGreen = std({ map: green.map, normalMap: green.normal, color: PALETTE.metalGreen, roughness: 0.7, metalness: 0.35 });
+    this.mats.metalGrey = std({ color: PALETTE.metalGrey, roughness: 0.55, metalness: 0.75 });
+    this.mats.wood = std({ map: wood, color: PALETTE.wood, roughness: 0.95 });
+    this.mats.burlap = std({ map: burlap, color: PALETTE.burlap, roughness: 1 });
+    this.mats.black = std({ color: PALETTE.black, roughness: 0.72, metalness: 0.2 });
+    this.mats.rubber = std({ color: PALETTE.rubber, roughness: 0.95 });
+    this.mats.glass = std({ color: PALETTE.glass, roughness: 0.16, metalness: 0.65, envMapIntensity: 1.4 });
+    this.mats.tarp = std({ map: burlap, color: PALETTE.tarp, roughness: 1, side: THREE.DoubleSide });
+    this.mats.red = std({ color: PALETTE.red, roughness: 0.6, metalness: 0.2 });
+    this.mats.white = std({ color: PALETTE.white, roughness: 0.8 });
+    this.mats.light = std({ color: PALETTE.lamp, emissive: PALETTE.lampGlow, emissiveIntensity: 2.2, roughness: 0.4 });
+    this.mats.brass = std({ color: PALETTE.brass, roughness: 0.35, metalness: 1.0 });
+    this.mats.dirt = std({ map: concreteTexture(), color: PALETTE.wood, roughness: 1 });
   }
 
   private ground(x: number, z: number) {
@@ -241,7 +242,7 @@ export class LevelBuilder {
     }
   }
 
-  barrel(x: number, z: number, color = 0x7a5a3a, y = 0) {
+  barrel(x: number, z: number, color: THREE.ColorRepresentation = PALETTE.wood, y = 0) {
     const g = this.ground(x, z);
     this.barrelBatch.push({ pos: new THREE.Vector3(x, g + y + 0.45, z), rot: rand(0, Math.PI), color });
     this.collision.addCyl(x, z, 0.36, g + y, g + y + 0.9, 'metal', 'barrel');
@@ -266,7 +267,7 @@ export class LevelBuilder {
     }
     const cloth = new THREE.Mesh(
       new THREE.PlaneGeometry(w, d, 6, 6),
-      new THREE.MeshStandardMaterial({ map: burlapTexture(), color: 0x8b845f, side: THREE.DoubleSide, roughness: 1 })
+      new THREE.MeshStandardMaterial({ map: burlapTexture(), color: PALETTE.burlap, side: THREE.DoubleSide, roughness: 1 })
     );
     const pos = cloth.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) pos.setZ(i, Math.sin((pos.getX(i) / w) * Math.PI) * 0.16 - 0.12);
@@ -565,7 +566,7 @@ export class LevelBuilder {
     for (let i = 0; i < 16; i++) {
       const mat = new THREE.SpriteMaterial({
         map: tex,
-        color: 0x8d8272,
+        color: PALETTE.concreteDark,
         transparent: true,
         opacity: 0.22,
         depthWrite: false,
@@ -580,7 +581,7 @@ export class LevelBuilder {
     }
     // Base fire glow.
     const flame = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: spriteTexture('flame'), color: 0xff9f50, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.85 })
+      new THREE.SpriteMaterial({ map: spriteTexture('flame'), color: PALETTE.accent2, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.85 })
     );
     flame.position.set(x, g + 0.9, z);
     flame.scale.set(1.6, 2.4, 1.6);
@@ -640,7 +641,7 @@ export class LevelBuilder {
     const top = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.14, 5, 6), this.mats.metalGrey);
     top.position.set(x, g + height + 2.3, z);
     this.scene.add(top);
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff3b22, toneMapped: false }));
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), new THREE.MeshBasicMaterial({ color: PALETTE.danger, toneMapped: false }));
     beacon.position.set(x, g + height + 4.9, z);
     this.scene.add(beacon);
     this.collision.addCyl(x, z, 2.2, g, g + height, 'metal', 'radio-tower');
@@ -654,7 +655,7 @@ export class LevelBuilder {
       const geo = new THREE.CapsuleGeometry(0.24, 0.55, 4, 8);
       geo.rotateZ(Math.PI / 2);
       geo.scale(1, 0.62, 1.15);
-      const mat = new THREE.MeshStandardMaterial({ map: burlapTexture(), color: 0xb2a37c, roughness: 1 });
+      const mat = new THREE.MeshStandardMaterial({ map: burlapTexture(), color: PALETTE.burlap, roughness: 1 });
       const inst = new THREE.InstancedMesh(geo, mat, this.sandbagBatch.length);
       inst.castShadow = true;
       inst.receiveShadow = true;
@@ -686,7 +687,7 @@ export class LevelBuilder {
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.rot);
         m.compose(b.pos, q, s);
         inst.setMatrixAt(i, m);
-        col.setHex(b.color).offsetHSL(rand(-0.01, 0.01), rand(-0.05, 0.05), rand(-0.06, 0.06));
+        col.set(b.color).offsetHSL(rand(-0.01, 0.01), rand(-0.05, 0.05), rand(-0.06, 0.06));
         inst.setColorAt(i, col);
       });
       inst.instanceMatrix.needsUpdate = true;
@@ -796,7 +797,7 @@ export class Level {
     b.crate(fx + 8, fz - 4.2, 0.7, -0.3, 0.66);
     b.crate(fx + 11.5, fz - 3.5, 0.9, 0.1);
     b.barrel(fx + 9, fz - 6);
-    b.barrel(fx + 10, fz - 6.8, 0x506070);
+    b.barrel(fx + 10, fz - 6.8, PALETTE.metalGrey);
     b.antenna(fx + 15, fz + 2, 9);
     b.sign(['7.62 MM', 'AMMO'], fx + 6.2, hf.height(fx + 6.2, fz - 3) + 1.5, fz - 3.5, Math.PI, 0.8, 0.5, { bg: '#6f7350', fg: '#efe6c8' });
     // Sniper rest marker.
@@ -831,7 +832,7 @@ export class Level {
     b.crate(x + 4, z - 3, 0.8, 0.4);
     b.crate(x + 4.9, z - 2.2, 0.7, 0.2);
     b.barrel(x + 2, z - 5);
-    b.barrel(x + 3, z - 5.6, 0x6f4a2d);
+    b.barrel(x + 3, z - 5.6, PALETTE.wood);
     b.sign(['RESTRICTED', 'AREA'], x - 3, hf.height(x - 3, z + 7) + 1.6, z + 7, 0.1, 1.5, 0.75, { bg: '#b33a26', fg: '#f4ead2' });
     b.box(0.1, 2.4, 0.1, x - 3, hf.height(x - 3, z + 7), z + 7.02, 'metalGrey', { collide: false });
     b.powerLine([[x - 18, z - 4], [x - 6, z - 2], [x + 12, z + 2], [x + 30, z + 4]]);
@@ -848,7 +849,7 @@ export class Level {
     // Concrete pad.
     const pad = new THREE.Mesh(
       new THREE.PlaneGeometry(W * 2, D * 2),
-      new THREE.MeshStandardMaterial({ map: concreteTexture(), color: 0xa89c88, roughness: 0.95 })
+      new THREE.MeshStandardMaterial({ map: concreteTexture(), color: PALETTE.concrete, roughness: 0.95 })
     );
     pad.rotation.x = -Math.PI / 2;
     pad.position.set(cx, H + 0.03, cz);
@@ -914,7 +915,7 @@ export class Level {
     (cellGlow as any).name = 'fuelcellGlow';
     this.scene.add(cellGlow);
     (cell as any).name = 'fuelcell';
-    const inner = new THREE.PointLight(0xffd9a8, 5.5, 14, 2);
+    const inner = new THREE.PointLight(PALETTE.lampGlow, 5.5, 14, 2);
     inner.position.set(hx, hg + 3.4, hz - 1);
     this.scene.add(inner);
     b.box(2.2, 0.05, 0.24, hx, hg + 5.9, hz - 1, 'light', { collide: false });
@@ -960,8 +961,8 @@ export class Level {
       b.sign(['FUEL', 'FLAMMABLE'], fx, fg + 2.2, fz + 1.38, 0, 1.1, 0.55, { bg: '#b33a26', fg: '#f4ead2' });
     }
     b.sign(['NO SMOKING'], cx - 23, hf.height(cx - 23, cz - 7) + 1.7, cz - 7.0, 0, 1.4, 0.55, { bg: '#d8b13c', fg: '#20180f' });
-    b.barrel(cx - 20, cz - 13, 0x8a3a26);
-    b.barrel(cx - 19, cz - 13.8, 0x8a3a26);
+    b.barrel(cx - 20, cz - 13, PALETTE.red);
+    b.barrel(cx - 19, cz - 13.8, PALETTE.red);
 
     // Vehicle bay + generator.
     b.humvee(cx + 6, cz - 18, -0.2);
@@ -970,8 +971,8 @@ export class Level {
     b.box(1.8, 1.0, 1.1, genX, gg, genZ, 'metalGrey', { collide: true, mat: 'metal', tag: 'generator' });
     b.box(0.7, 0.55, 0.05, genX - 0.3, gg + 0.3, genZ + 0.58, 'black', { collide: false });
     b.box(0.5, 0.08, 1.4, genX, gg + 1.0, genZ, 'metalGrey', { collide: false });
-    b.barrel(genX + 2, genZ + 0.3, 0x5c6b4a);
-    b.barrel(genX + 2.8, genZ - 0.2, 0x5c6b4a);
+    b.barrel(genX + 2, genZ + 0.3, PALETTE.metalGreen);
+    b.barrel(genX + 2.8, genZ - 0.2, PALETTE.metalGreen);
 
     // Ammo crates and sandbag nests.
     b.sandbags(cx - 16, cz + 15, Math.PI * 0.35, 6, 2.4, 3);
@@ -983,8 +984,8 @@ export class Level {
     b.crate(cx - 4.1, cz + 12.2, 0.9, 0.1);
     b.crate(cx + 4, cz + 12, 0.7, 0.9);
     b.barrel(cx + 8, cz + 12);
-    b.barrel(cx + 8.9, cz + 12.9, 0x41523f);
-    b.barrel(cx - 6, cz + 14, 0x8c6a3c);
+    b.barrel(cx + 8.9, cz + 12.9, PALETTE.metalGreen);
+    b.barrel(cx - 6, cz + 14, PALETTE.wood);
     // Tents.
     b.tent(cx + 8, cz + 18, 0.1);
     b.tent(cx - 8, cz + 19, -0.15);
@@ -1053,7 +1054,7 @@ export class Level {
     b.crate(x + 5.2, z - 3.2, 0.8, 0.8);
     b.crate(x - 4.2, z - 2.4, 0.9, -0.2);
     b.barrel(x - 5, z - 4);
-    b.barrel(x - 5.8, z - 3.2, 0x4f5d42);
+    b.barrel(x - 5.8, z - 3.2, PALETTE.metalGreen);
     b.tent(x + 10, z + 10, 0.5);
     b.tent(x - 11, z + 4, -0.3);
     b.antenna(x - 10, z - 12, 10);
@@ -1098,7 +1099,7 @@ export class Level {
     // Low boundary walls.
     b.stand(6, 1.0, 0.5, x - 16, z - 12, 'dirt', { ry: 0.4, collide: true, mat: 'stone' });
     b.stand(5, 0.8, 0.5, x + 16, z + 2, 'dirt', { ry: 1.1, collide: true, mat: 'stone' });
-    b.barrel(x + 2, z + 12, 0x6d4b33);
+    b.barrel(x + 2, z + 12, PALETTE.wood);
     b.crate(x - 2, z + 13, 0.8, 0.4);
     b.wreck(x + 20, z - 8, 1.0);
   }

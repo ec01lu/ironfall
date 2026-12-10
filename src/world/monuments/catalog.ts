@@ -11,6 +11,7 @@
  * cylinders, cones and the shared level materials.
  */
 import type { MonumentDef, MonumentKind } from './types';
+import { LANDMARK_DEFS, LANDMARK_ORDER } from './landmarks';
 
 export const MONUMENT_CATALOG: Record<MonumentKind, MonumentDef> = {
   /* ---------------- the old missions, now places ---------------- */
@@ -277,6 +278,9 @@ export const MONUMENT_CATALOG: Record<MonumentKind, MonumentDef> = {
       { kind: 'medical', count: 1 },
     ],
   },
+
+  /* ---------------- landmarks (original cross-game monuments) ---------------- */
+  ...LANDMARK_DEFS,
 };
 
 /** Extra monuments the planner places once the five mission ones exist. */
@@ -293,6 +297,7 @@ export const EXTRA_MONUMENTS: MonumentKind[] = [
   'power-plant',
   'water-treatment',
   'military-tunnel',
+  ...LANDMARK_ORDER,
 ];
 
 /**

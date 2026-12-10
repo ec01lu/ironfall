@@ -310,7 +310,7 @@ export function signTexture(lines: string[], opts: { bg?: string; fg?: string; h
   ctx.textBaseline = 'middle';
   const size = Math.min(H / (lines.length + 0.6), W / 10);
   lines.forEach((line, i) => {
-    ctx.font = `700 ${size}px "Barlow Condensed", sans-serif`;
+    ctx.font = `700 ${size}px "Saira Condensed", sans-serif`;
     ctx.fillText(line, W / 2, H / 2 + (i - (lines.length - 1) / 2) * size * 1.05);
   });
   const t = tex(c);

@@ -10,6 +10,7 @@
  */
 import type { MonumentSite, WorldApi } from '../api';
 import { EXTRA_MONUMENTS, MISSION_MONUMENTS, monumentDef } from './catalog';
+import { LANDMARK_ORDER } from './landmarks';
 import type { MonumentDef, MonumentSave } from './types';
 
 export interface PlannedMonument {
@@ -133,13 +134,19 @@ export function planMonuments(world: WorldApi, opts: PlanOptions = {}): PlannedM
     const baseAngle = hash(world.config.seed + i * 131) * Math.PI * 2;
     let found: MonumentSite | null = null;
     for (let tries = 0; tries < 12 && !found; tries++) {
-      const ring = 110 + fallbackRing * 46 + Math.floor(tries / 4) * 28;
+      const isLandmark = LANDMARK_ORDER.includes(def.kind);
+      // Landmarks start outside the spawn view radius, so the home ring keeps
+      // its original draw-call budget.
+      const ring = (isLandmark ? 400 : 110) + fallbackRing * 46 + Math.floor(tries / 4) * 28;
       const a = baseAngle + tries * 0.7;
       const maxR = Math.max(80, world.config.extent * 0.82);
       const r = Math.min(ring, maxR);
       const x = spawn.x + Math.cos(a) * r;
       const z = spawn.z + Math.sin(a) * r;
       if (taken(x, z)) continue;
+      // Keep the new landmarks out of the spawn view: the home monument and
+      // the first extramural POI already fill the near ring.
+      if (isLandmark && dist(x, z, spawn.x, spawn.z) < 320) continue;
       const s = syntheticSite(world, `fallback:${def.kind}`, x, z, Math.max(14, def.radius * 0.8));
       if (s) found = s;
     }
