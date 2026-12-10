@@ -86,6 +86,8 @@ export class Enemy {
   /** Conquest: the flag this hostile defends, or retakes when it is lost. */
   objective: { x: number; z: number; radius: number; urgent: boolean } | null = null;
   walkPhase = Math.random() * 10;
+  /** Unspent time since this enemy's last AI tick (distance LOD). */
+  private tickAcc = 0;
   private rng = mulberry32(Math.random() * 1e9);
 
   private legs: { thighL: THREE.Group; thighR: THREE.Group; shinL: THREE.Group; shinR: THREE.Group } | null = null;
@@ -587,11 +589,24 @@ export class Enemy {
     const asleep = this.dormant && this.state === 'patrol' && dist > 160;
     if (this.group.visible === asleep) this.group.visible = !asleep;
     if (asleep) return;
-    this.losTimer -= dt;
+    // Distance LOD: a far soldier keeps its full dt but ticks less often.
+    // Skipped frames leave the transform untouched, so three.js skips its
+    // matrix update too. Nothing at that distance reads a one-frame lag.
+    const tickInterval = dist > 120 ? 1 / 15 : dist > 45 ? 1 / 30 : 0;
+    this.tickAcc += dt;
+    if (tickInterval > 0 && this.tickAcc < tickInterval) return;
+    const step = tickInterval > 0 ? this.tickAcc : dt;
+    this.tickAcc = 0;
+    this.losTimer -= step;
     if (this.losTimer <= 0) {
-      this.losTimer = 0.1 + Math.random() * 0.08;
       const awake = !this.dormant || dist < 14;
-      this.canSeePlayer = awake && dist < 330 && this.hasLOS();
+      if (dist < 40 || takeLosToken()) {
+        this.losTimer = 0.1 + Math.random() * 0.08;
+        this.canSeePlayer = awake && dist < 330 && this.hasLOS();
+      } else {
+        // Over budget this frame: retry next frame instead of piling on.
+        this.losTimer = 0.02;
+      }
     }
     const visible = this.canSeePlayer;
 
@@ -601,7 +616,7 @@ export class Enemy {
         this.alertTo(player.pos.clone());
         this.reaction = 0.8 + this.rng() * 0.55;
       }
-      this.patrolTimer -= dt;
+      this.patrolTimer -= step;
       if (this.patrolTimer <= 0) this.pickPatrol();
       const target = _tmpB.set(this.patrolTarget.x, 0, this.patrolTarget.z);
       let patrolSpeed = 1.55;
@@ -616,24 +631,24 @@ export class Enemy {
       }
       const d = Math.hypot(target.x - this.pos.x, target.z - this.pos.z);
       if (d > 0.7 && !this.stationary && !this.dormant) {
-        this.moveToward(target, patrolSpeed, dt);
-        this.walkPhase += dt * 5.4 * (patrolSpeed / 1.55);
+        this.moveToward(target, patrolSpeed, step);
+        this.walkPhase += step * 5.4 * (patrolSpeed / 1.55);
         this.moving = true;
       } else {
         this.moving = false;
       }
       const desired = Math.atan2(-(target.x - this.pos.x), -(target.z - this.pos.z));
-      if (d > 0.7 && !this.stationary && !this.dormant) this.yaw = dampAngle(this.yaw, desired, 5, dt);
-      this.aimPitch = damp(this.aimPitch, -0.15, 5, dt);
+      if (d > 0.7 && !this.stationary && !this.dormant) this.yaw = dampAngle(this.yaw, desired, 5, step);
+      this.aimPitch = damp(this.aimPitch, -0.15, 5, step);
     } else if (this.state === 'combat') {
       if (this.combatStart === 0) this.combatStart = time;
-      this.alert = Math.min(1, this.alert + dt * 2);
+      this.alert = Math.min(1, this.alert + step * 2);
       if (visible) this.lastSeen.copy(player.pos);
       const desiredYaw = Math.atan2(-toPlayer.x, -toPlayer.z);
-      this.yaw = dampAngle(this.yaw, desiredYaw, 9, dt);
-      this.aimPitch = damp(this.aimPitch, Math.atan2(player.pos.y + player.curEye - (this.pos.y + 1.5), Math.max(1, dist)), 8, dt);
+      this.yaw = dampAngle(this.yaw, desiredYaw, 9, step);
+      this.aimPitch = damp(this.aimPitch, Math.atan2(player.pos.y + player.curEye - (this.pos.y + 1.5), Math.max(1, dist)), 8, step);
 
-      this.strafeTimer -= dt;
+      this.strafeTimer -= step;
       if (this.strafeTimer <= 0) {
         this.strafeTimer = 1.4 + this.rng() * 2.4;
         this.strafeDir = this.rng() < 0.5 ? -1 : 1;
@@ -671,32 +686,32 @@ export class Enemy {
         this.moving = false;
       } else if (retakeFlag) {
         const dx = objective!.x - this.pos.x, dz = objective!.z - this.pos.z;
-        this.yaw = dampAngle(this.yaw, Math.atan2(-dx, -dz), 6, dt);
-        this.moveToward(_tmpB.set(objective!.x, 0, objective!.z), 2.6, dt);
+        this.yaw = dampAngle(this.yaw, Math.atan2(-dx, -dz), 6, step);
+        this.moveToward(_tmpB.set(objective!.x, 0, objective!.z), 2.6, step);
         this.moving = true;
-        this.walkPhase += dt * 6.2;
+        this.walkPhase += step * 6.2;
       } else if (moveSpeed > 0) {
         const fwd = _tmpB.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).multiplyScalar(moveDir);
         const side = _tmpC.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(this.strafeDir * (visible ? 0.55 : 0.2));
-        this.moveToward(_tmpD.copy(this.pos).addScaledVector(fwd, 1).addScaledVector(side, 1), moveSpeed, dt);
+        this.moveToward(_tmpD.copy(this.pos).addScaledVector(fwd, 1).addScaledVector(side, 1), moveSpeed, step);
         this.moving = true;
-        this.walkPhase += dt * 6.2 * (moveSpeed / 2.5);
+        this.walkPhase += step * 6.2 * (moveSpeed / 2.5);
       } else if (visible) {
         // Strafe in place.
         const side = _tmpC.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-        this.pos.x += side.x * this.strafeDir * 0.6 * dt;
-        this.pos.z += side.z * this.strafeDir * 0.6 * dt;
+        this.pos.x += side.x * this.strafeDir * 0.6 * step;
+        this.pos.z += side.z * this.strafeDir * 0.6 * step;
         this.moving = false;
       } else {
         this.moving = false;
       }
 
       // Fire control.
-      this.fireTimer -= dt;
+      this.fireTimer -= step;
       if (visible && this.fireTimer <= 0 && this.reaction <= 0) {
         this.shoot(player, time);
       }
-      if (visible) this.reaction = Math.max(0, this.reaction - dt);
+      if (visible) this.reaction = Math.max(0, this.reaction - step);
       if (!visible && time - Math.max(this.lastSeenTime, this.combatStart) > 6) {
         this.state = 'patrol';
         this.pickPatrol();
@@ -760,7 +775,7 @@ export class Enemy {
     }
     // Shadow follows the ground.
     this.shadow.position.y = (ground - this.pos.y) + 0.03;
-    (this.shadow.material as THREE.MeshBasicMaterial).opacity = this.hf.height(this.pos.x, this.pos.z) > this.pos.y - 0.2 ? 0.45 : 0;
+    (this.shadow.material as THREE.MeshBasicMaterial).opacity = ground > this.pos.y - 0.2 ? 0.45 : 0;
   }
 
   private lastSeenTime = 0;
@@ -843,6 +858,27 @@ export class Enemy {
     this.ownMats = [];
     this.removed = true;
   }
+}
+
+/**
+ * Shared per-frame budget for distant line-of-sight raycasts. A cone of
+ * enemies all checking LOS on the same frame is the one update spike that
+ * shows up in traces; near enemies are never throttled, far ones retry a
+ * frame or two later, which no one can see at that distance.
+ */
+const LOS_TOKENS_PER_WINDOW = 5;
+const LOS_WINDOW_MS = 16;
+let losTokens = LOS_TOKENS_PER_WINDOW;
+let losWindowStart = -1e9;
+function takeLosToken(): boolean {
+  const now = performance.now();
+  if (now - losWindowStart >= LOS_WINDOW_MS) {
+    losWindowStart = now;
+    losTokens = LOS_TOKENS_PER_WINDOW;
+  }
+  if (losTokens <= 0) return false;
+  losTokens--;
+  return true;
 }
 
 const _tmpA = new THREE.Vector3();

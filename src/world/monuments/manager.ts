@@ -181,24 +181,37 @@ export class MonumentManager<E = unknown> {
   }
 
   private build() {
+    const spawn = this.hooks.spawn;
     for (const m of this.monuments) {
-      const group = new THREE.Group();
-      group.name = `monument:${m.def.kind}`;
-      group.position.set(0, 0, 0);
-      this.scene.add(group);
-      const colliderStart = this.collision.colliders.length;
-      const builder = new LevelBuilder(this.hooks.ground, this.collision, group);
-      if (!(this.hooks.skipMissionProps && m.def.activity)) buildMonument(builder, m);
-      builder.finalize();
-      const lootMeshes = new Map<string, THREE.Group>();
-      for (const loot of m.loot) lootMeshes.set(loot.id, this.buildLootMesh(group, loot));
-      this.visuals.set(m.id, {
-        group,
-        builder,
-        lootMeshes,
-        colliders: this.collision.colliders.slice(colliderStart),
-      });
+      // Mission monuments keep their props resident everywhere: the raid
+      // looks up the fuel cell in the scene by name. Everything else is built
+      // lazily when it first comes inside the view radius (see update), which
+      // keeps a 30-monument world's heap close to the five-mission baseline.
+      if (m.def.activity || !spawn || Math.hypot(spawn.x - m.x, spawn.z - m.z) <= VIEW_RADIUS) {
+        this.buildOne(m);
+      }
     }
+  }
+
+  /** Build one monument's merged meshes, colliders and loot containers. */
+  private buildOne(m: MonumentInstance) {
+    if (this.visuals.has(m.id)) return;
+    const group = new THREE.Group();
+    group.name = `monument:${m.def.kind}`;
+    group.position.set(0, 0, 0);
+    this.scene.add(group);
+    const colliderStart = this.collision.colliders.length;
+    const builder = new LevelBuilder(this.hooks.ground, this.collision, group);
+    if (!(this.hooks.skipMissionProps && m.def.activity)) buildMonument(builder, m);
+    builder.finalize();
+    const lootMeshes = new Map<string, THREE.Group>();
+    for (const loot of m.loot) lootMeshes.set(loot.id, this.buildLootMesh(group, loot));
+    this.visuals.set(m.id, {
+      group,
+      builder,
+      lootMeshes,
+      colliders: this.collision.colliders.slice(colliderStart),
+    });
   }
 
   private buildLootMesh(parent: THREE.Group, loot: MonumentLoot): THREE.Group {
@@ -219,6 +232,8 @@ export class MonumentManager<E = unknown> {
     const glow = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.05), this.lootGlowMat);
     glow.position.set(0.4, 0.4, 0.4);
     glow.name = 'loot-glow';
+    // A monument built after a save load must not re-light an emptied box.
+    glow.visible = !loot.looted;
     g.add(glow);
     parent.add(g);
     return g;
@@ -243,6 +258,8 @@ export class MonumentManager<E = unknown> {
     }
     for (const m of this.monuments) {
       const d = Math.hypot(playerPos.x - m.x, playerPos.z - m.z);
+      // Lazy build: the first frame a monument is inside the view radius.
+      if (d <= VIEW_RADIUS && !this.visuals.has(m.id)) this.buildOne(m);
       const vis = this.visuals.get(m.id);
       if (vis) vis.group.visible = d <= VIEW_RADIUS;
       // A running activity keeps its monument manned even from far away;

@@ -13,6 +13,8 @@ export interface BoxCollider {
   mat: Surface;
   tag?: string;
   enabled: boolean;
+  /** Internal: last spatial query that visited this collider (dedupe stamp). */
+  q?: number;
 }
 
 export interface CylCollider {
@@ -25,6 +27,8 @@ export interface CylCollider {
   mat: Surface;
   tag?: string;
   enabled: boolean;
+  /** Internal: last spatial query that visited this collider (dedupe stamp). */
+  q?: number;
 }
 
 export type Collider = BoxCollider | CylCollider;
@@ -45,6 +49,19 @@ const _p = new THREE.Vector3();
 export class CollisionWorld {
   colliders: Collider[] = [];
   private grid = new Map<number, Collider[]>();
+  /** Monotonic query stamp for dedupe without per-query Sets. */
+  private qid = 0;
+  /** Scratch result lists: queries run one at a time, never nested. */
+  private scratchA: Collider[] = [];
+  private scratchB: Collider[] = [];
+  private seen = new Set<Collider>();
+  private hit: RayHit = {
+    dist: Infinity,
+    point: new THREE.Vector3(),
+    normal: new THREE.Vector3(),
+    mat: 'sand',
+    collider: null as unknown as Collider,
+  };
 
   private key(cx: number, cz: number) {
     return (cx + 512) * 4096 + (cz + 512);
@@ -84,15 +101,24 @@ export class CollisionWorld {
     return c;
   }
 
-  near(x: number, z: number, radius: number): Collider[] {
-    const out: Collider[] = [];
+  /**
+   * Colliders near a point. Pass `out` to reuse a caller-owned array and avoid
+   * a per-call allocation; the default returns a fresh list.
+   */
+  near(x: number, z: number, radius: number, out: Collider[] = []): Collider[] {
+    out.length = 0;
+    const q = ++this.qid;
     const x0 = Math.floor((x - radius) / CELL), x1 = Math.floor((x + radius) / CELL);
     const z0 = Math.floor((z - radius) / CELL), z1 = Math.floor((z + radius) / CELL);
     for (let cx = x0; cx <= x1; cx++) {
       for (let cz = z0; cz <= z1; cz++) {
         const arr = this.grid.get(this.key(cx, cz));
         if (!arr) continue;
-        for (const c of arr) if (c.enabled && !out.includes(c)) out.push(c);
+        for (const c of arr) {
+          if (!c.enabled || c.q === q) continue;
+          c.q = q;
+          out.push(c);
+        }
       }
     }
     return out;
@@ -104,7 +130,7 @@ export class CollisionWorld {
    */
   supportHeight(x: number, z: number, feetY: number, step: number): number {
     let best = -Infinity;
-    const near = this.near(x, z, 4);
+    const near = this.near(x, z, 4, this.scratchA);
     for (const c of near) {
       if (c.y1 > feetY + step + 0.001 || c.y1 <= feetY - 1.6) continue;
       if (c.kind === 'box') {
@@ -119,7 +145,7 @@ export class CollisionWorld {
 
   /** Push a vertical capsule out of all solid geometry. Mutates pos and vel. */
   resolve(pos: THREE.Vector3, radius: number, height: number, vel: THREE.Vector3, step = 0.5) {
-    const near = this.near(pos.x, pos.z, radius + 3);
+    const near = this.near(pos.x, pos.z, radius + 3, this.scratchB);
     for (let iter = 0; iter < 2; iter++) {
       for (const c of near) {
         if (!c.enabled) continue;
@@ -187,7 +213,8 @@ export class CollisionWorld {
     let best: RayHit | null = null;
     let bestDist = maxDist;
     // Broad phase: step along the ray and gather cells.
-    const seen = new Set<Collider>();
+    const seen = this.seen;
+    seen.clear();
     const stepLen = CELL * 0.7;
     const steps = Math.ceil(maxDist / stepLen);
     for (let s = 0; s <= steps; s++) {
@@ -198,17 +225,26 @@ export class CollisionWorld {
       for (const c of cellColliders) {
         if (!c.enabled || seen.has(c)) continue;
         seen.add(c);
-        const hit = this.intersect(c, origin, dir, bestDist);
-        if (hit && hit.dist < bestDist) {
-          bestDist = hit.dist;
-          best = hit;
+        if (this.intersect(c, origin, dir, bestDist)) {
+          const h = this.hit;
+          bestDist = h.dist;
+          best = {
+            dist: h.dist,
+            point: h.point.clone(),
+            normal: h.normal.clone(),
+            mat: h.mat,
+            tag: h.tag,
+            collider: h.collider,
+          };
         }
       }
     }
     return best;
   }
 
-  private intersect(c: Collider, o: THREE.Vector3, d: THREE.Vector3, maxDist: number): RayHit | null {
+  /** Nearest hit of one collider along the ray; fills `this.hit`. */
+  private intersect(c: Collider, o: THREE.Vector3, d: THREE.Vector3, maxDist: number): boolean {
+    const hit = this.hit;
     if (c.kind === 'box') {
       let tmin = 0, tmax = maxDist;
       let nAxis = 0, nSign = 0;
@@ -220,7 +256,7 @@ export class CollisionWorld {
       ] as const;
       for (const [lo, hi, oo, dd, axis] of bounds) {
         if (Math.abs(dd) < 1e-9) {
-          if (oo < lo || oo > hi) return null;
+          if (oo < lo || oo > hi) return false;
           continue;
         }
         let t1 = (lo - oo) / dd;
@@ -229,22 +265,26 @@ export class CollisionWorld {
         if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; sgn = 1; }
         if (t1 > tmin) { tmin = t1; nAxis = axis; nSign = sgn; }
         if (t2 < tmax) tmax = t2;
-        if (tmin > tmax) return null;
+        if (tmin > tmax) return false;
       }
-      if (tmin <= 0.0001 || tmin > maxDist) return null;
-      const point = o.clone().addScaledVector(d, tmin);
-      const normal = new THREE.Vector3();
-      if (nAxis === 0) normal.x = nSign;
-      else if (nAxis === 1) normal.y = nSign;
-      else normal.z = nSign;
-      return { dist: tmin, point, normal, mat: c.mat, tag: c.tag, collider: c };
+      if (tmin <= 0.0001 || tmin > maxDist) return false;
+      hit.dist = tmin;
+      hit.point.copy(o).addScaledVector(d, tmin);
+      hit.normal.set(0, 0, 0);
+      if (nAxis === 0) hit.normal.x = nSign;
+      else if (nAxis === 1) hit.normal.y = nSign;
+      else hit.normal.z = nSign;
+      hit.mat = c.mat;
+      hit.tag = c.tag;
+      hit.collider = c;
+      return true;
     }
     // Cylinder
     const ox = o.x - c.x, oz = o.z - c.z;
     const a = d.x * d.x + d.z * d.z;
     const b = 2 * (ox * d.x + oz * d.z);
     const cc = ox * ox + oz * oz - c.r * c.r;
-    let hit: RayHit | null = null;
+    let found = false;
     if (a > 1e-9) {
       const disc = b * b - 4 * a * cc;
       if (disc >= 0) {
@@ -253,9 +293,13 @@ export class CollisionWorld {
         if (t > 0.0001 && t < maxDist) {
           const y = o.y + d.y * t;
           if (y >= c.y0 && y <= c.y1) {
-            const point = o.clone().addScaledVector(d, t);
-            const normal = new THREE.Vector3(point.x - c.x, 0, point.z - c.z).normalize();
-            hit = { dist: t, point, normal, mat: c.mat, tag: c.tag, collider: c };
+            found = true;
+            hit.dist = t;
+            hit.point.copy(o).addScaledVector(d, t);
+            hit.normal.set(hit.point.x - c.x, 0, hit.point.z - c.z).normalize();
+            hit.mat = c.mat;
+            hit.tag = c.tag;
+            hit.collider = c;
           }
         }
       }
@@ -268,20 +312,19 @@ export class CollisionWorld {
         const px = o.x + d.x * t, pz = o.z + d.z * t;
         const dx = px - c.x, dz = pz - c.z;
         if (dx * dx + dz * dz <= c.r * c.r) {
-          if (!hit || t < hit.dist) {
-            hit = {
-              dist: t,
-              point: o.clone().addScaledVector(d, t),
-              normal: new THREE.Vector3(0, capY === c.y0 ? -1 : 1, 0),
-              mat: c.mat,
-              tag: c.tag,
-              collider: c,
-            };
+          if (!found || t < hit.dist) {
+            found = true;
+            hit.dist = t;
+            hit.point.copy(o).addScaledVector(d, t);
+            hit.normal.set(0, capY === c.y0 ? -1 : 1, 0);
+            hit.mat = c.mat;
+            hit.tag = c.tag;
+            hit.collider = c;
           }
         }
       }
     }
-    return hit;
+    return found;
   }
 
   segmentBlocked(a: THREE.Vector3, b: THREE.Vector3, ignoreTag?: string) {
